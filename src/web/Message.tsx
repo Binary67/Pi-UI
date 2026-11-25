@@ -26,7 +26,7 @@ import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import type { AgentMessage, AssistantMessage } from "../shared/chat-state.ts";
 import type { CustomMessage } from "../shared/pi-rpc.ts";
-import type { PromptImage, TaskSummary } from "../shared/protocol.ts";
+import type { PromptImage, TaskStatus, TaskSummary } from "../shared/protocol.ts";
 import { ImageViewer } from "./ImageViewer.tsx";
 import { TASK_LABELS } from "./TaskBoard.tsx";
 
@@ -296,10 +296,19 @@ function UserImages({ images }: { images: PromptImage[] }) {
 }
 
 /**
- * A task update in the orchestrator chat: one row with the task and its status. A click shows the full update, then
- * the `children`: the other messages of a collapsed turn.
+ * A task update in the orchestrator chat: one row with the task and its status. The badge shows the status of the
+ * update. When the live status `taskStatus` is different, a second badge shows it, and the first badge is muted.
+ * A click shows the full update, then the `children`: the other messages of a collapsed turn.
  */
-function TaskUpdate({ message, children }: { message: CustomMessage; children: ReactNode }) {
+function TaskUpdate({
+  message,
+  taskStatus,
+  children,
+}: {
+  message: CustomMessage;
+  taskStatus?: TaskStatus;
+  children: ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const { id, title, status } = (message.details ?? {}) as Pick<TaskSummary, "id" | "title" | "status">;
   const text =
@@ -314,7 +323,15 @@ function TaskUpdate({ message, children }: { message: CustomMessage; children: R
         <span>
           Task {id} · {title}
         </span>
-        <span className={`badge ${status}`}>{TASK_LABELS[status]}</span>
+        {taskStatus && taskStatus !== status ? (
+          <>
+            <span className="badge past">{TASK_LABELS[status]}</span>
+            <span className="badge-arrow">→</span>
+            <span className={`badge ${taskStatus}`}>{TASK_LABELS[taskStatus]}</span>
+          </>
+        ) : (
+          <span className={`badge ${status}`}>{TASK_LABELS[status]}</span>
+        )}
       </button>
       {open && (
         <>
@@ -337,6 +354,8 @@ export type MessageViewProps = {
   part?: "text" | "thinking";
   /** The other messages of a collapsed turn. A task update shows them when it is open. */
   children?: ReactNode;
+  /** The live status of the task of a task update. */
+  taskStatus?: TaskStatus;
   /** Fork the session before a user message. Gets the timestamp, text, and images of the message. Absent when the session cannot be forked. */
   onFork?: (timestamp: number, text: string, images: PromptImage[]) => void;
 };
@@ -348,6 +367,7 @@ export const MessageView = memo(function MessageView({
   streaming,
   part,
   children,
+  taskStatus,
   onFork,
 }: MessageViewProps) {
   if (message.role === "user") {
@@ -384,7 +404,7 @@ export const MessageView = memo(function MessageView({
       </div>
     );
   }
-  if (message.role === "custom") return message.customType === "task_update" ? <TaskUpdate message={message}>{children}</TaskUpdate> : null;
+  if (message.role === "custom") return message.customType === "task_update" ? <TaskUpdate message={message} taskStatus={taskStatus}>{children}</TaskUpdate> : null;
   if (message.role !== "assistant") return null;
 
   const text = message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n\n");
