@@ -236,6 +236,7 @@ export function App() {
     session && Object.values(tasks).some((list) => list.some((task) => task.file === session.file));
   // The server rejects a fork of an orchestrator or a task session.
   const canFork = session && orchestrator?.file !== session.file && !taskSession;
+  const orchestratorTasks = (orchestrator && tasks[orchestrator.file]) || [];
   const view = (message: AgentMessage, key: number | string, extra?: Pick<MessageViewProps, "part" | "children">) => (
     <MessageView
       key={key}
@@ -243,6 +244,11 @@ export function App() {
       results={results}
       running={running}
       streaming={message === streaming}
+      taskStatus={
+        message.role === "custom" && message.customType === "task_update"
+          ? orchestratorTasks.find((task) => task.id === (message.details as { id: number }).id)?.status
+          : undefined
+      }
       onFork={canFork ? fork : undefined}
       {...extra}
     />
@@ -271,7 +277,6 @@ export function App() {
     }
   }
 
-  const orchestratorTasks = (orchestrator && tasks[orchestrator.file]) || [];
   // The task board shows with the orchestrator, and with the subagent sessions of its tasks.
   const showBoard = showChat && orchestrator;
 

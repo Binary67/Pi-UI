@@ -2133,6 +2133,15 @@ textarea::placeholder {
   background: rgb(255 149 0 / 0.14);
 }
 
+.badge.past {
+  opacity: 0.6;
+}
+
+.badge-arrow {
+  font-size: 11px;
+  color: var(--text-3);
+}
+
 .task-update .badge {
   margin-left: 2px;
 }
