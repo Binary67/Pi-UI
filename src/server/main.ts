@@ -2,8 +2,8 @@ import { once } from "node:events";
 import { type WebSocket, WebSocketServer } from "ws";
 import { parseClientMessage } from "./client-message.ts";
 import { handle, starting } from "./handle.ts";
-import { send, statusMessage, tasksMessage } from "./messages.ts";
-import { allTasks, getOrchestrators, listProjects, loadProjects, projectPaths } from "./projects.ts";
+import { projectsMessage, send, statusMessage, tasksMessage } from "./messages.ts";
+import { allTasks, getOrchestrators, loadProjects, projectPaths } from "./projects.ts";
 import { refreshCheckouts } from "./checkouts.ts";
 import { aborts, release, report, WORKTREES_DIR } from "./sessions.ts";
 import { clients, views } from "./state.ts";
@@ -88,7 +88,7 @@ server.on("connection", (socket) => {
   send(socket, { type: "remote", url: REMOTE_URL });
   send(socket, statusMessage());
   send(socket, tasksMessage());
-  void listProjects().then((projects) => send(socket, { type: "projects", projects }));
+  void projectsMessage().then((message) => send(socket, message));
 
   socket.on("message", async (data) => {
     let message;

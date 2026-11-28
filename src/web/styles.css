@@ -217,6 +217,24 @@ textarea::placeholder {
   border-top: 1px solid var(--border);
 }
 
+/* The projects of a workspace, indented under a thin guide line below its chevron. */
+.workspace-projects {
+  margin: 4px 0 0 16px;
+  padding-left: 4px;
+  border-left: 1px solid var(--border);
+}
+
+.workspace-projects > .project:first-child {
+  margin-top: 0;
+}
+
+.workspace-empty {
+  margin: 0;
+  padding: 4px 10px;
+  font-size: 13px;
+  color: var(--text-3);
+}
+
 .sidebar-heading {
   display: flex;
   align-items: center;
@@ -286,10 +304,26 @@ textarea::placeholder {
 .sidebar-heading .row-action,
 .project-row .new-orchestrator,
 .project-row .new-session,
+.project-row .new-project,
 .project-row:hover .row-action,
 .session-row:hover .row-action,
-.row-action:focus-visible {
+.row-action:focus-visible,
+.move-project:focus-within {
   opacity: 1;
+}
+
+/* The list of the move control is invisible over its icon. A click on the icon opens the native list. */
+.move-project {
+  position: relative;
+}
+
+.move-project select {
+  position: absolute;
+  inset: 0;
+  /* A smaller font makes iOS zoom the page when the list opens. */
+  font-size: 16px;
+  opacity: 0;
+  cursor: pointer;
 }
 
 .row-action:hover {

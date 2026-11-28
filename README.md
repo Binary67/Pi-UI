@@ -32,6 +32,22 @@ from the same installation. Pi upgrades may require updating this integration.
 If a prompt is rejected or its delivery is uncertain after a disconnect, **Restore draft** recovers its text and
 attachments alongside any newer edits. Check the chat before resending. Drafts stay in the open browser tab.
 
+## Workspaces
+
+A workspace groups projects in the sidebar, such as the repositories of one product. It changes only the sidebar.
+The folders on disk do not move, and each project keeps its own sessions, orchestrators, and branch.
+
+- The layers button in the **Projects** heading creates a workspace. Type its name, then press Enter.
+- The folder button of a workspace row opens the start screen. The project of the folder that you pick goes into the
+  workspace.
+- The move button of a project row puts the project into a workspace, or takes it out with **No workspace**. It shows
+  only when a workspace exists.
+- Double-click the name of a workspace to rename it.
+- The **X** of a workspace row removes the workspace. Its projects stay in the sidebar, without a workspace.
+
+Workspaces start folded. Projects without a workspace show below the workspaces. Pi-UI keeps the workspaces in
+`~/.pi-ui/projects.json`.
+
 ## Orchestrator
 
 An orchestrator solves one problem of a project with subagents. The workflow button in a project row of the sidebar

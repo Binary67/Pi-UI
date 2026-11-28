@@ -2,7 +2,7 @@ import type { WebSocket } from "ws";
 import type { ModelRef, ServerMessage, SessionInfo, TaskSummary } from "../shared/protocol.ts";
 import type { PiProcess } from "./pi-process.ts";
 import { blockedCheckouts, checkout, sessionDir } from "./checkouts.ts";
-import { allTasks, listProjects, type Task } from "./projects.ts";
+import { allTasks, listProjects, listWorkspaces, type Task } from "./projects.ts";
 import { clients, type Session, sessions, views } from "./state.ts";
 import { activity } from "./tasks.ts";
 import { readBranch } from "./worktrees.ts";
@@ -64,16 +64,22 @@ export function tasksMessage(): ServerMessage {
   return { type: "tasks", tasks: Object.fromEntries(allTasks().map(([file, tasks]) => [file, tasks.map(taskSummary)])) };
 }
 
+/** The project list and the workspaces. Both are read at the same moment, so each workspace id of a project is in the list. */
+export async function projectsMessage(): Promise<ServerMessage> {
+  const workspaces = listWorkspaces();
+  return { type: "projects", projects: await listProjects(), workspaces };
+}
+
 let projectsCalls = 0;
 let projectsSent = 0;
 
 /** Send the project list to all pages. Overlapping calls never send an older list after a newer one. */
 export async function broadcastProjects(): Promise<void> {
   const call = ++projectsCalls;
-  const projects = await listProjects();
+  const message = await projectsMessage();
   if (call < projectsSent) return;
   projectsSent = call;
-  broadcast({ type: "projects", projects });
+  broadcast(message);
 }
 
 function modelRef({ provider, id }: ModelRef): ModelRef {

@@ -49,6 +49,8 @@ export function App() {
   const [session, setSession] = useState<SessionSnapshot | null>(null);
   /** The start screen shows to choose a folder for a new session. */
   const [picking, setPicking] = useState(false);
+  /** The id of the workspace that gets the project of the folder that the user picks. Undefined for no workspace. */
+  const [target, setTarget] = useState<string>();
   /** The settings page or the dashboard shows. It replaces the chat and the start screen. */
   const [page, setPage] = useState<"settings" | "dashboard" | null>(null);
   /** The usage of the last 30 days. Null while the page waits for the server. */
@@ -60,7 +62,7 @@ export function App() {
   const running = session?.state.running ?? false;
   const showChat = session && !picking && page === null && !loading;
 
-  const { send, connected, remoteUrl, listing, projects, statuses, branchBlocks, tasks, branchState, subagent } =
+  const { send, connected, remoteUrl, listing, projects, workspaces, statuses, branchBlocks, tasks, branchState, subagent } =
     useServerConnection({ draft, setSession, setLoading, setErrors, setPicking, setCwd, setUsage });
 
   useEffect(() => {
@@ -86,11 +88,11 @@ export function App() {
     if (atBottom) scrollToBottom("instant");
   }, [session, errors, atBottom]);
 
-  function start(path: string, file?: string) {
+  function start(path: string, file?: string, workspace?: string) {
     setErrors([]);
     setPage(null);
     setDrawer(false);
-    send({ type: "start", cwd: path.trim(), file });
+    send({ type: "start", cwd: path.trim(), file, workspace });
   }
 
   /**
@@ -138,7 +140,9 @@ export function App() {
     setDrawer(false);
   }
 
-  function pick() {
+  /** Show the start screen. The project of the folder that the user picks goes into `workspace`. */
+  function pick(workspace?: string) {
+    setTarget(workspace);
     setCwd("");
     setPicking(true);
     setPage(null);
@@ -189,9 +193,12 @@ export function App() {
     if (path.trim()) send({ type: "list_folders", path });
   }
 
+  // The workspace counts only while the start screen shows for the pick. The start screen also shows without a session.
+  const targetWorkspace = picking ? workspaces.find((item) => item.id === target) : undefined;
+
   function onStart(event: FormEvent) {
     event.preventDefault();
-    start(cwd);
+    start(cwd, undefined, targetWorkspace?.id);
   }
 
   // As with the TUI `/fork`, the text and images of the message replace the composer content.
@@ -295,6 +302,7 @@ export function App() {
         drawer={drawer}
         remoteUrl={remoteUrl}
         projects={projects}
+        workspaces={workspaces}
         tasks={tasks}
         statuses={statuses}
         expanded={expanded}
@@ -420,7 +428,11 @@ export function App() {
           <main className="welcome">
             <div className="welcome-inner">
               <h1>{greeting()}</h1>
-              <p className="welcome-sub">Choose a project folder to start a session.</p>
+              <p className="welcome-sub">
+                {targetWorkspace
+                  ? `Choose a project folder to add to ${targetWorkspace.name}.`
+                  : "Choose a project folder to start a session."}
+              </p>
               <form className="folder-card" onSubmit={onStart}>
                 <Folder size={18} />
                 <input

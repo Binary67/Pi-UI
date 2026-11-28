@@ -20,6 +20,7 @@ import {
 import {
   addOrchestrator,
   addProject,
+  createWorkspace,
   findOrchestrator,
   findTask,
   getOrchestrators,
@@ -27,10 +28,13 @@ import {
   keepSession,
   listProjects,
   markRead,
+  moveProject,
   removeOrchestrator,
   removeProject,
   renameProject,
+  renameWorkspace,
   removeSession,
+  removeWorkspace,
   saveTasks,
 } from "./projects.ts";
 import { forkSession } from "./session-files.ts";
@@ -59,8 +63,11 @@ import { switchBranch } from "./worktrees.ts";
 // The session files of Pi, which the usage dashboard reads.
 const SESSIONS_DIR = join(homedir(), ".pi", "agent", "sessions");
 
-/** Show a new session in `folder`, or the session in `file`, on the page of `socket`. */
-async function start(socket: WebSocket, folder: string, file?: string): Promise<void> {
+/**
+ * Show a new session in `folder`, or the session in `file`, on the page of `socket`. With `workspace`, the project of
+ * `folder` goes into that workspace.
+ */
+async function start(socket: WebSocket, folder: string, file?: string, workspace?: string): Promise<void> {
   // A saved session can be gone: removed, or a new session that stopped before Pi saved it. The page shows the start
   // screen. The check runs first, so a removed project is not added again.
   if (file && !sessions.has(file) && !opening.has(file) && !isKept(file)) {
@@ -69,8 +76,10 @@ async function start(socket: WebSocket, folder: string, file?: string): Promise<
   const cwd = toPath(folder);
   const info = await stat(cwd).catch(() => undefined);
   if (!info?.isDirectory()) throw new Error(`Folder not found: ${folder}`);
-  // The sidebar changes only for a new project. Then it shows the project before the session opens.
-  if (addProject(cwd)) await broadcastProjects();
+  // The sidebar changes only for a new project or a move. Then it shows the project before the session opens.
+  const added = addProject(cwd);
+  const moved = workspace !== undefined && moveProject(cwd, workspace);
+  if (added || moved) await broadcastProjects();
 
   // A session that the sidebar lists can be removed while it opens.
   const listed = file !== undefined && isKept(file);
@@ -188,7 +197,9 @@ export async function handle(socket: WebSocket, message: ClientMessage): Promise
     case "start":
     case "orchestrator": {
       const run = (starting.get(socket) ?? Promise.resolve()).then(() =>
-        message.type === "start" ? start(socket, message.cwd, message.file) : startOrchestrator(socket, message.cwd),
+        message.type === "start"
+          ? start(socket, message.cwd, message.file, message.workspace)
+          : startOrchestrator(socket, message.cwd),
       );
       starting.set(socket, run.catch(() => {}));
       return run;
@@ -200,6 +211,18 @@ export async function handle(socket: WebSocket, message: ClientMessage): Promise
       return broadcastProjects();
     case "rename_project":
       renameProject(message.path, message.name);
+      return broadcastProjects();
+    case "move_project":
+      moveProject(message.path, message.workspace);
+      return broadcastProjects();
+    case "create_workspace":
+      createWorkspace(message.name);
+      return broadcastProjects();
+    case "rename_workspace":
+      renameWorkspace(message.id, message.name);
+      return broadcastProjects();
+    case "remove_workspace":
+      removeWorkspace(message.id);
       return broadcastProjects();
     case "remove_session":
       // An orchestrator goes with its tasks.

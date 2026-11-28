@@ -12,6 +12,7 @@ import type {
   SessionStatus,
   TaskSummary,
   UsageDay,
+  Workspace,
 } from "../shared/protocol.ts";
 import type { ComposerDraft } from "./composerDraft.ts";
 
@@ -45,6 +46,7 @@ export function useServerConnection({ draft, setSession, setLoading, setErrors, 
   const [remoteUrl, setRemoteUrl] = useState<string | null>(null);
   const [listing, setListing] = useState<FolderListing | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [statuses, setStatuses] = useState<Record<string, SessionStatus>>({});
   const [branchBlocks, setBranchBlocks] = useState<Record<string, string>>({});
   /** The tasks of each orchestrator, by the session file of the orchestrator. */
@@ -142,6 +144,7 @@ export function useServerConnection({ draft, setSession, setLoading, setErrors, 
             break;
           case "projects":
             setProjects(data.projects);
+            setWorkspaces(data.workspaces);
             break;
           case "status":
             setStatuses(data.sessions);
@@ -259,5 +262,5 @@ export function useServerConnection({ draft, setSession, setLoading, setErrors, 
     }
   }
 
-  return { send, connected, remoteUrl, listing, projects, statuses, branchBlocks, tasks, branchState, subagent };
+  return { send, connected, remoteUrl, listing, projects, workspaces, statuses, branchBlocks, tasks, branchState, subagent };
 }
