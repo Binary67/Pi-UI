@@ -11,6 +11,7 @@ import {
   MessageView,
   type MessageViewProps,
   Skeleton,
+  Steps,
   type ToolResults,
   WorkGroup,
   Working,
@@ -18,6 +19,7 @@ import {
 import { SessionFooter } from "./SessionFooter.tsx";
 import { Settings } from "./Settings.tsx";
 import { folderName, Sidebar } from "./Sidebar.tsx";
+import { describeWork } from "./steps.ts";
 import { TaskBoard } from "./TaskBoard.tsx";
 import { useServerConnection, VIEW_KEY } from "./useServerConnection.ts";
 
@@ -214,7 +216,7 @@ export function App() {
     : [];
   // One list, so a streamed message keeps its element when it completes.
   const items = useMemo(() => (streaming ? [...messages, streaming] : messages), [messages, streaming]);
-  const turns = useMemo(() => groupTurns(items, streaming), [items, streaming]);
+  const turns = useMemo(() => groupTurns(items, streaming, running), [items, streaming, running]);
   // The messages array changes only on `message_end`, so the map stays the same while streaming.
   const sessionMessages = session?.state.messages;
   const results = useMemo(() => {
@@ -235,7 +237,7 @@ export function App() {
   const taskSession = session && Object.values(tasks).flat().find((task) => task.file === session.file);
   // The server rejects a fork of an orchestrator or a task session.
   const canFork = session && orchestrator?.file !== session.file && !taskSession;
-  const view = (message: AgentMessage, key: number | string, extra?: Pick<MessageViewProps, "part" | "children">) => (
+  const view = (message: AgentMessage, key: number, extra?: Pick<MessageViewProps, "part" | "children">) => (
     <MessageView
       key={key}
       message={message}
@@ -252,18 +254,26 @@ export function App() {
     if (!work) {
       thread.push(...turn.map((message, index) => view(message, start + index)));
     } else if (work.earlier && work.first === 1 && turn[0].role === "custom") {
-      const children = turn.slice(1).map((message, index) => view(message, start + 1 + index));
+      const children = <Steps messages={turn.slice(1)} results={results} running={running} streaming={streaming} />;
       thread.push(view(turn[0], start, { children }));
     } else {
-      const { first, last, tools, duration, thinking, earlier } = work;
+      const { first, last, errors, duration, thinking } = work;
+      // The steps of the group. With thinking, the answer is the last message, and only its thoughts show.
+      const steps = turn.slice(first, thinking ? last + 1 : last);
       thread.push(
         ...turn.slice(0, first).map((message, index) => view(message, start + index)),
-        <WorkGroup key={`work-${start}`} duration={duration} tools={tools}>
-          {turn.slice(first, last).map((message, index) => view(message, start + first + index))}
-          {thinking && view(turn[last], `thinking-${start + last}`, { part: "thinking" })}
+        <WorkGroup key={`work-${start}`} duration={duration} summary={describeWork(steps)} errors={errors}>
+          <Steps
+            messages={steps}
+            results={results}
+            running={running}
+            streaming={streaming}
+            answer={thinking}
+          />
         </WorkGroup>,
         ...turn.slice(last).map((message, index) => {
-          const showText = index === 0 && !earlier;
+          // The thinking of the answer shows in the group, so only its text shows here.
+          const showText = index === 0 && thinking;
           return view(message, start + last + index, showText ? { part: "text" } : undefined);
         }),
       );
@@ -355,7 +365,7 @@ export function App() {
             <main className="thread">
               <div className="column">
                 {thread}
-                {running && !streaming?.content.length && <Working />}
+                {running && !streaming?.content.length && !turns.at(-1)?.work && <Working />}
                 {errors.map((error, index) => (
                   <Banner key={index}>{error}</Banner>
                 ))}

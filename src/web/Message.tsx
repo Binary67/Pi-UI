@@ -28,9 +28,9 @@ import type { AgentMessage, AssistantMessage } from "../shared/chat-state.ts";
 import type { CustomMessage } from "../shared/pi-rpc.ts";
 import type { PromptImage, TaskSummary } from "../shared/protocol.ts";
 import { ImageViewer } from "./ImageViewer.tsx";
+import { describeRun, groupSteps, type Step, type ToolCall } from "./steps.ts";
 import { TASK_LABELS } from "./TaskBoard.tsx";
 
-type ToolCall = Extract<AssistantMessage["content"][number], { type: "toolCall" }>;
 type ToolResult = Extract<AgentMessage, { role: "toolResult" }>;
 /** Tool results by `toolCallId`. */
 export type ToolResults = Map<string, ToolResult>;
@@ -53,7 +53,7 @@ const REHYPE_PLUGINS = [rehypeHighlight];
 const MARKDOWN_COMPONENTS: Components = {
   a: ({ node, ...props }) => <a {...props} target="_blank" rel="noreferrer" />,
   // A remote image loads with no click, so model output could leak data through its URL. Only `data:` images load.
-  img: ({ node, src, alt }) =>
+  img: ({ src, alt }) =>
     typeof src === "string" && src.startsWith("data:") ? (
       <img src={src} alt={alt} />
     ) : (
@@ -150,18 +150,99 @@ const MarkdownText = memo(function MarkdownText({ text }: { text: string }) {
   );
 });
 
-function ThinkingBlock({ text, active }: { text: string; active: boolean }) {
+function ThinkingBlock({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="thinking">
-      <button className="disclosure" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <ChevronRight size={14} className="chevron" />
-        <Brain size={14} className={active ? "pulse" : undefined} />
-        <span className={active ? "shimmer" : undefined}>{active ? "Thinking…" : "Thought"}</span>
+    <div>
+      <button className="step" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <Brain size={14} />
+        <span>Thought</span>
       </button>
       {open && <div className="thinking-text">{text.trim()}</div>}
     </div>
   );
+}
+
+/** The number of failed tool calls in red, after a summary, such as ` · 2 errors`. Nothing shows for 0. */
+function ErrorCount({ count }: { count: number }) {
+  if (!count) return null;
+  return (
+    <span className="work-errors">
+      {" "}
+      · {count} {count === 1 ? "error" : "errors"}
+    </span>
+  );
+}
+
+/**
+ * One step of a group, with a dot on the rail: its notes, a line with its tool calls, and its errors. The notes show at
+ * most 2 lines. A click on the notes or on the line shows the full notes and each tool call. The dot pulses while the
+ * step works.
+ */
+function WorkStep({ step, results, running }: { step: Step; results: ToolResults; running: boolean }) {
+  const [open, setOpen] = useState(false);
+  const { notes, calls, errors, streaming } = step;
+  const failed = calls.filter((call) => results.get(call.id)?.isError).length;
+  const busy = running && (streaming || calls.some((call) => !results.has(call.id)));
+  return (
+    <div className={busy ? "work-step busy" : "work-step"}>
+      {notes.length > 0 && (
+        <div
+          className={open ? "work-notes open" : "work-notes"}
+          onClick={() => {
+            // A click that ends a text selection keeps the step as it is.
+            if (getSelection()?.isCollapsed !== false) setOpen(!open);
+          }}
+        >
+          <MarkdownText text={notes.join("\n\n")} />
+        </div>
+      )}
+      {!notes.length && !calls.length && streaming && <span className="shimmer">Thinking…</span>}
+      {calls.length > 0 && (
+        <button className="work-tools" onClick={() => setOpen(!open)} aria-expanded={open}>
+          <span className="work-summary">
+            {describeRun(calls)}
+            <ErrorCount count={failed} />
+          </span>
+          <ChevronRight size={14} className="chevron" />
+        </button>
+      )}
+      {open && calls.length > 0 && (
+        <div className="work-calls">
+          {calls.map((call) => (
+            <ToolCard key={call.id} call={call} result={results.get(call.id)} running={running} />
+          ))}
+        </div>
+      )}
+      {errors.map((error, index) => (
+        <div key={index} className="work-alert">
+          {error}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * The steps of collapsed messages, on a rail. When `answer` is true, the last message is the answer, and only its
+ * thoughts show.
+ */
+export function Steps({
+  messages,
+  results,
+  running,
+  streaming,
+  answer,
+}: {
+  messages: AgentMessage[];
+  results: ToolResults;
+  running: boolean;
+  streaming: AssistantMessage | null;
+  answer?: boolean;
+}) {
+  return groupSteps(messages, streaming, answer).map((step) => (
+    <WorkStep key={step.key} step={step} results={results} running={running} />
+  ));
 }
 
 function formatDuration(ms: number): string {
@@ -170,16 +251,37 @@ function formatDuration(ms: number): string {
   return minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
 }
 
-/** The steps of a turn, collapsed into one row above the answer. The duration is absent while the answer streams. */
-export function WorkGroup({ duration, tools, children }: { duration?: number; tools: number; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
+/**
+ * The steps of a turn, collapsed into one row above the answer. The duration is absent while the turn runs. `summary`
+ * counts the work of the steps, such as `7 commands, 2 thoughts`. The group is open while the turn runs, and closed
+ * after it, until a click on the row.
+ */
+export function WorkGroup({
+  duration,
+  summary,
+  errors,
+  children,
+}: {
+  duration?: number;
+  summary: string;
+  errors: number;
+  children: ReactNode;
+}) {
+  // Absent until a click on the row.
+  const [toggled, setOpen] = useState<boolean>();
+  const open = toggled ?? duration === undefined;
   return (
     <div>
       <button className="disclosure" onClick={() => setOpen(!open)} aria-expanded={open}>
         <ChevronRight size={14} className="chevron" />
         <span>
-          {duration === undefined ? "Working…" : `Worked for ${formatDuration(duration)}`} · {tools}{" "}
-          {tools === 1 ? "tool" : "tools"}
+          {duration === undefined ? (
+            <span className="shimmer">Working…</span>
+          ) : (
+            `Worked for ${formatDuration(duration)}`
+          )}
+          {summary && ` · ${summary}`}
+          <ErrorCount count={errors} />
         </span>
       </button>
       {open && <div className="work-steps">{children}</div>}
@@ -200,7 +302,7 @@ function summarize(args: Record<string, unknown>): string {
  */
 function DiffView({ diff }: { diff: string }) {
   return (
-    <pre className="diff">
+    <pre>
       {diff.split("\n").map((line, index) => {
         const [, sign = "", number = "", text = line] = /^([+\- ])( *\d*) (.*)$/s.exec(line) ?? [];
         return (
@@ -221,18 +323,17 @@ function ToolCard({ call, result, running }: { call: ToolCall; result?: ToolResu
   const Icon = TOOL_ICONS[call.name] ?? Wrench;
   const status = result ? (result.isError ? "error" : "done") : running ? "running" : "stopped";
   return (
-    <div className="tool-card">
-      <button className="tool-head" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <Icon size={16} className="tool-icon" />
+    <div>
+      <button className="step" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <Icon size={14} />
         <span className="tool-name">{call.name}</span>
         <span className="tool-summary">{summarize(call.arguments)}</span>
         <span className={`tool-status ${status}`}>
-          {status === "running" && <LoaderCircle size={16} className="spin" />}
-          {status === "done" && <Check size={16} />}
-          {status === "error" && <X size={16} />}
-          {status === "stopped" && <Minus size={16} />}
+          {status === "running" && <LoaderCircle size={14} className="spin" />}
+          {status === "done" && <Check size={14} />}
+          {status === "error" && <X size={14} />}
+          {status === "stopped" && <Minus size={14} />}
         </span>
-        <ChevronRight size={14} className="chevron" />
       </button>
       {open && (
         <div className="tool-body">
@@ -333,8 +434,8 @@ export type MessageViewProps = {
   running: boolean;
   /** True when this message is still streaming. */
   streaming: boolean;
-  /** Show only the text blocks of an assistant message, or only its thinking blocks. */
-  part?: "text" | "thinking";
+  /** Show only the text blocks of an assistant message. */
+  part?: "text";
   /** The other messages of a collapsed turn. A task update shows them when it is open. */
   children?: ReactNode;
   /** Fork the session before a user message. Gets the timestamp, text, and images of the message. Absent when the session cannot be forked. */
@@ -393,14 +494,11 @@ export const MessageView = memo(function MessageView({
       {message.content.map((block, index) => {
         if (part && block.type !== part) return null;
         if (block.type === "text") return block.text.trim() && <MarkdownText key={index} text={block.text} />;
-        if (block.type === "thinking") {
-          const active = streaming && index === message.content.length - 1;
-          return (block.thinking.trim() || active) && <ThinkingBlock key={index} text={block.thinking} active={active} />;
-        }
+        if (block.type === "thinking") return block.thinking.trim() && <ThinkingBlock key={index} text={block.thinking} />;
         return <ToolCard key={index} call={block} result={results.get(block.id)} running={running} />;
       })}
-      {part !== "thinking" && message.errorMessage && <Banner>{message.errorMessage}</Banner>}
-      {part !== "thinking" && !streaming && message.stopReason !== "toolUse" && text.trim() && (
+      {message.errorMessage && <Banner>{message.errorMessage}</Banner>}
+      {!streaming && message.stopReason !== "toolUse" && text.trim() && (
         <div className="message-actions">
           <CopyAction text={text} />
         </div>

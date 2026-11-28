@@ -1251,15 +1251,102 @@ textarea::placeholder {
   transform: rotate(90deg);
 }
 
+/*
+ * The steps of a group, below the group row. The dots of the steps sit on a rail below the chevron of the row, and
+ * their text starts where the text of the row starts.
+ */
 .work-steps {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  margin-top: 12px;
+  margin-top: 8px;
+}
+
+.work-step {
+  position: relative;
+  padding-left: 20px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+/* The rail, from the dot of a step to the dot of the next step, across the gap. */
+.work-step:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  top: 10px;
+  bottom: -22px;
+  left: 6px;
+  width: 1px;
+  background: var(--border);
+}
+
+/* The dot, at the middle of the first line. A ring in the page color keeps the rail off the dot. */
+.work-step::after {
+  content: "";
+  position: absolute;
+  top: 7px;
+  left: 3px;
+  width: 7px;
+  height: 7px;
+  background: var(--text-3);
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--bg);
+}
+
+.work-step.busy::after {
+  background: var(--accent);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
+/* The notes show at most 2 lines until the step opens. */
+.work-notes:not(.open) {
+  display: -webkit-box;
+  overflow: hidden;
+  cursor: pointer;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* The tool calls of a step in one line, such as "Read app.ts +2 · Ran npm test". The line has the height of a note line. */
+.work-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  font-size: 13px;
+  line-height: 21px;
+  color: var(--text-3);
+  text-align: left;
+  transition: color 0.15s;
+}
+
+.work-tools:hover {
+  color: var(--text-2);
+}
+
+.work-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-calls {
+  margin-top: 2px;
+}
+
+.work-alert {
+  font-size: 13px;
+  color: var(--danger);
+}
+
+.work-errors {
+  color: var(--danger);
 }
 
 .thinking-text {
-  margin-top: 8px;
+  margin: 4px 0 8px;
   padding-left: 14px;
   font-size: 14px;
   line-height: 1.5;
@@ -1268,37 +1355,26 @@ textarea::placeholder {
   border-left: 2px solid var(--border);
 }
 
-/* Tool card */
+/* Step: a tool call or a thinking, in one thin row. A click shows its details below. */
 
-.tool-card {
-  overflow: hidden;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-}
-
-.tool-head {
+.step {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
-  padding: 9px 12px;
+  padding: 3px 0;
   font-size: 14px;
-  text-align: left;
-  transition: background 0.15s;
-}
-
-.tool-head:hover {
-  background: var(--surface);
-}
-
-.tool-head .chevron {
-  color: var(--text-3);
-}
-
-.tool-icon {
-  flex: none;
   color: var(--text-2);
+  text-align: left;
+  transition: color 0.15s;
+}
+
+.step:hover {
+  color: var(--text);
+}
+
+.step svg {
+  flex: none;
 }
 
 .tool-name {
@@ -1311,7 +1387,7 @@ textarea::placeholder {
   overflow: hidden;
   font-family: var(--mono);
   font-size: 13px;
-  color: var(--text-2);
+  color: var(--text-3);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1336,9 +1412,10 @@ textarea::placeholder {
 }
 
 .tool-body {
+  margin: 4px 0 8px;
   padding: 2px 12px 12px;
   background: var(--surface);
-  border-top: 1px solid var(--border);
+  border-radius: 8px;
 }
 
 .tool-label {
@@ -1443,10 +1520,6 @@ textarea::placeholder {
 
 .spin {
   animation: spin 1s linear infinite;
-}
-
-.pulse {
-  animation: pulse 1.6s ease-in-out infinite;
 }
 
 /* Loading skeleton */

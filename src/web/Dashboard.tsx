@@ -117,7 +117,7 @@ export function Dashboard({ days, onBack }: { days: UsageDay[] | null; onBack?: 
   const sum = days && total(days);
   const max = days ? Math.max(...days.map((day) => value(day, metric))) : 0;
   return (
-    <main className="settings dashboard">
+    <main className="settings">
       <div className="settings-inner dashboard-inner">
         <div>
           <h1>Dashboard</h1>
