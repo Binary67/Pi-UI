@@ -125,7 +125,11 @@ export function Sidebar({
           if (!cancelled.current && name !== value) commit(name);
         }}
         onKeyDown={(event) => {
-          if (event.key === "Escape") cancelled.current = true;
+          // Esc only cancels the edit. It does not stop the run.
+          if (event.key === "Escape") {
+            cancelled.current = true;
+            event.preventDefault();
+          }
           if (event.key === "Enter" || event.key === "Escape") event.currentTarget.blur();
         }}
       />
