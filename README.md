@@ -35,7 +35,7 @@ attachments alongside any newer edits. Check the chat before resending. Drafts s
 ## Workspaces
 
 A workspace groups projects in the sidebar, such as the repositories of one product. It changes only the sidebar.
-The folders on disk do not move, and each project keeps its own sessions, orchestrators, and branch.
+The folders on disk do not move, and each project keeps its own sessions, multi-agent sessions, and branch.
 
 - The layers button in the **Projects** heading creates a workspace. Type its name, then press Enter.
 - The folder button of a workspace row opens the start screen. The project of the folder that you pick goes into the
@@ -48,30 +48,33 @@ The folders on disk do not move, and each project keeps its own sessions, orches
 Workspaces start folded. Projects without a workspace show below the workspaces. Pi-UI keeps the workspaces in
 `~/.pi-ui/projects.json`.
 
-## Orchestrator
+## Multi-agent sessions
 
-An orchestrator solves one problem of a project with subagents. The workflow button in a project row of the sidebar
-starts the orchestrator of that project. The button opens the empty orchestrator of the project when it has one (an
-orchestrator without a message). Otherwise it starts a new orchestrator. For the next problem, start a new orchestrator
-with a fresh context.
+A multi-agent session solves one problem of a project with subagents. You talk to its orchestrator. The orchestrator
+plans the work and gives tasks to subagents.
 
-A project can have many orchestrators. The sidebar lists them under the project, newest first, above the sessions, with
-a workflow icon. A row shows "New orchestrator" until the first message of the orchestrator gives it a title.
-**New orchestrator** in the header of an orchestrator works the same way. So a project has at most 1 empty
-orchestrator. The other orchestrators stay.
+The new session button in a project row of the sidebar opens a menu. **Single agent** starts a session of that project.
+**Multi-agent** opens the empty multi-agent session of the project when it has one (a multi-agent session without a
+message). Otherwise it starts a new multi-agent session. For the next problem, start a new multi-agent session with a
+fresh context.
 
-The subagent sessions of an orchestrator show as child rows under its row, in the start order of the tasks. They do not
-show in the list of sessions. An orchestrator with child rows has a chevron. The chevron folds and unfolds the child
-rows, and a click on the title still opens the orchestrator. Orchestrators start folded. An orchestrator also shows its
-child rows while the page shows one of its task sessions. A child row works like a session row, with its own **X**.
-The **X** of a child row is hidden while its task is running or in review. An orchestrator and the sessions of its tasks
-cannot be forked.
+A project can have many multi-agent sessions. The sidebar lists them under the project, newest first, above the
+sessions, with a workflow icon. A row shows "New multi-agent session" until the first message gives it a title.
+**New multi-agent session** in the header of a multi-agent session works the same way. So a project has at most 1
+empty multi-agent session. The other multi-agent sessions stay.
 
-The **X** of an orchestrator row removes the orchestrator from the sidebar, with the sessions of its tasks. When tasks
-are running or in review, the UI asks first, because their unfinished work is lost. The server cancels the active tasks:
-their subagents stop, and the worktrees and branches of the tasks that have them are deleted. The session files stay.
-The **X** is hidden while the orchestrator runs. When you remove a project, its orchestrators are removed in the same
-way.
+The subagent sessions of a multi-agent session show as child rows under its row, in the start order of the tasks. They
+do not show in the list of sessions. A multi-agent session with child rows has a chevron. The chevron folds and unfolds
+the child rows, and a click on the title still opens the multi-agent session. Multi-agent sessions start folded. A
+multi-agent session also shows its child rows while the page shows one of its task sessions. A child row works like a
+session row, with its own **X**. The **X** of a child row is hidden while its task is running or in review. A
+multi-agent session and the sessions of its tasks cannot be forked.
+
+The **X** of a multi-agent session row removes the multi-agent session from the sidebar, with the sessions of its tasks.
+When tasks are running or in review, the UI asks first, because their unfinished work is lost. The server cancels the
+active tasks: their subagents stop, and the worktrees and branches of the tasks that have them are deleted. The session
+files stay. The **X** is hidden while the orchestrator runs. When you remove a project, its multi-agent sessions are
+removed in the same way.
 
 1. You discuss the problem with the orchestrator. It splits the problem into tasks. A task is a title and a free-text
    prompt. The orchestrator delegates work that is large, that can run in parallel, or that would fill its context,
@@ -92,8 +95,9 @@ way.
    then starts the subagent there. When a run ends, the server commits the changes on the task branch. The task goes
    to review. The orchestrator reviews the branch, and sends corrections or merges it with `git`. After the merge, it
    accepts the task with `finish_task`. The server then stops the subagent and deletes the worktree and the branch.
-   It also deletes them when the orchestrator cancels a task, when you remove the orchestrator, or when you remove the
-   project. If the cleanup of a task fails, the task goes back to review, and `cancel_task` tries the cleanup again.
+   It also deletes them when the orchestrator cancels a task, when you remove the multi-agent session, or when you
+   remove the project. If the cleanup of a task fails, the task goes back to review, and `cancel_task` tries the cleanup
+   again.
 6. A task without a worktree starts the subagent in the project folder. The server makes no commit and reads no diff.
    When a run ends, the task goes to review, and the orchestrator gets the answer of the subagent. The orchestrator
    closes the task with `finish_task`. The changes stay uncommitted in the project folder. The orchestrator reviews
@@ -110,8 +114,8 @@ way.
 - A task with a worktree needs a project that is the top folder of a git repository, with at least one commit and no
   uncommitted changes. A task without a worktree has no such need. A project with uncommitted changes from a task
   without a worktree cannot start a task with a worktree until you commit or discard them.
-- The task board on the right shows the tasks of the orchestrator on the page, or of the orchestrator of the subagent
-  session on the page. A click on a card opens the session of its task. You can type in the session of a running task
+- The task board on the right shows the tasks of the multi-agent session on the page, or of the multi-agent session of
+  the subagent session on the page. A click on a card opens the session of its task. You can type in the session of a running task
   or a task in review. A done or cancelled task accepts no prompts.
 - The orchestrator has read tools, `bash` for git, merges, and checks, and its task tools. It does not edit files.
 - Subagents have all tools. There are no agent types: the prompt of a task gives the role of its subagent. Only an
@@ -124,8 +128,8 @@ subagent to skip the discussion step of an `AGENTS.md`, because the orchestrator
 Subagents use the model and thinking level from **Settings > Subagents**. Pi uses its default while a value is not set.
 The choice applies to new subagents. A subagent session keeps its model when it opens again.
 
-Pi-UI also remembers the last model and thinking level of chats and of orchestrators, in `~/.pi-ui/settings.json`. It
-uses them for new sessions of that kind.
+Pi-UI also remembers the last model and thinking level of sessions and of multi-agent sessions, in
+`~/.pi-ui/settings.json`. It uses them for new sessions of that kind.
 
 ## Git branch
 

@@ -291,7 +291,7 @@ textarea::placeholder {
 }
 
 .project-row {
-  /* The list of the move menu opens below the row. */
+  /* The lists of the menus open below the row. */
   position: relative;
   display: flex;
   align-items: center;
@@ -352,8 +352,7 @@ textarea::placeholder {
 }
 
 .sidebar-heading .row-action,
-.project-row .new-orchestrator,
-.project-row .new-session,
+.project-row .new-session .row-action,
 .workspace-row .workspace-chevron,
 .project-row:hover .row-action,
 .session-row:hover .row-action,
@@ -362,12 +361,14 @@ textarea::placeholder {
   opacity: 1;
 }
 
-/* The list opens below the row and ends at its right edge, so it stays inside the sidebar. */
-.project-row .move-menu {
+/* The lists open below the row and end at its right edge, so they stay inside the sidebar. */
+.project-row .move-menu,
+.project-row .new-session {
   position: static;
 }
 
-.move-menu .menu-panel {
+.move-menu .menu-panel,
+.new-session .menu-panel {
   top: calc(100% + 2px);
   right: 4px;
   bottom: auto;

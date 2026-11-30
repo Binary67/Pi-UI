@@ -225,16 +225,18 @@ export function Sidebar({
                     <X size={14} />
                   </button>
                 )}
-              <button
-                className="row-action new-orchestrator"
-                onClick={() => onStartOrchestrator(project.path)}
-                title="New orchestrator"
-              >
-                <Workflow size={14} />
-              </button>
-              <button className="row-action new-session" onClick={() => onStart(project.path)} title="New session">
-                <SquarePen size={14} />
-              </button>
+              <Menu
+                className="new-session"
+                icon={<SquarePen size={14} />}
+                title="New session"
+                items={[
+                  { key: "single", label: "Single agent" },
+                  { key: "multi", label: "Multi-agent" },
+                ]}
+                selected=""
+                disabled={false}
+                onSelect={(key) => (key === "multi" ? onStartOrchestrator : onStart)(project.path)}
+              />
             </>
           )}
         </div>
@@ -276,7 +278,7 @@ export function Sidebar({
                           <button
                             className="row-action"
                             onClick={() => onRemoveOrchestrator(item.file)}
-                            title="Remove orchestrator"
+                            title="Remove multi-agent session"
                           >
                             <X size={14} />
                           </button>

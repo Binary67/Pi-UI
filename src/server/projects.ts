@@ -276,7 +276,7 @@ export async function listProjects(): Promise<Project[]> {
         // Newest first. Pi saves the session file of an orchestrator only after its first message.
         orchestrators: orchestrators.toReversed().map(({ file }) => ({
           file,
-          title: titles.get(file) ?? "New orchestrator",
+          title: titles.get(file) ?? "New multi-agent session",
           unread: unread.includes(file),
         })),
       };

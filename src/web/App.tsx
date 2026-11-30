@@ -342,7 +342,7 @@ export function App() {
               </button>
             )}
             {showChat && orchestrator?.file === session.file && (
-              <button className="icon-button" onClick={() => startOrchestrator(session.cwd)} title="New orchestrator">
+              <button className="icon-button" onClick={() => startOrchestrator(session.cwd)} title="New multi-agent session">
                 <Workflow size={18} />
               </button>
             )}

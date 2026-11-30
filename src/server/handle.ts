@@ -304,7 +304,7 @@ export async function handle(socket: WebSocket, message: ClientMessage): Promise
       return rememberChoice(session);
     case "fork": {
       if (findOrchestrator(session.file) || findTask(session.file)) {
-        throw new Error("An orchestrator or a task session cannot be forked.");
+        throw new Error("A multi-agent session or a task session cannot be forked.");
       }
       const taken = (await listProjects()).find((project) => project.path === session.cwd)?.sessions.map((item) => item.title) ?? [];
       const file = await forkSession(session.file, message.timestamp, taken);
