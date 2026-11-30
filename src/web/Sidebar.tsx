@@ -2,7 +2,9 @@ import {
   Bot,
   ChevronDown,
   ChevronRight,
+  Folder,
   FolderInput,
+  FolderOpen,
   FolderPlus,
   Layers,
   LayersPlus,
@@ -23,6 +25,7 @@ import type {
   TaskSummary,
   Workspace,
 } from "../shared/protocol.ts";
+import { Menu } from "./Menu.tsx";
 import { Remote } from "./Remote.tsx";
 
 export function folderName(path: string): string {
@@ -174,19 +177,26 @@ export function Sidebar({
     const taskFiles = new Set(
       project.orchestrators.flatMap((item) => (tasks[item.file] ?? []).flatMap((task) => task.file ?? [])),
     );
+    // An open folder shows that the project shows its sessions.
+    const folder = expanded.has(project.path) ? (
+      <FolderOpen size={14} className="project-icon" />
+    ) : (
+      <Folder size={14} className="project-icon" />
+    );
     return (
       <section key={project.path} className="project">
-        <div className="project-row" title={editing === project.path ? undefined : project.path}>
+        <div className="project-row">
           {editing === project.path ? (
             <div className="project-toggle">
-              {expanded.has(project.path) ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              {folder}
               {nameInput(project.name ?? folderName(project.path), (name) =>
                 send({ type: "rename_project", path: project.path, name }),
               )}
             </div>
           ) : (
-            <button className="project-toggle" onClick={() => onToggleProject(project.path)}>
-              {expanded.has(project.path) ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            // The title is on the toggle, so that the path does not show over the list of the move menu.
+            <button className="project-toggle" onClick={() => onToggleProject(project.path)} title={project.path}>
+              {folder}
               <span className="project-name" onDoubleClick={() => edit(project.path)}>
                 {project.name ?? folderName(project.path)}
               </span>
@@ -195,23 +205,18 @@ export function Sidebar({
           {editing !== project.path && (
             <>
               {workspaces.length > 0 && (
-                // A native list over the icon. It also works on a touch screen.
-                <label className="row-action move-project" title="Move to workspace">
-                  <FolderInput size={14} />
-                  <select
-                    value={project.workspace ?? ""}
-                    onChange={(event) =>
-                      send({ type: "move_project", path: project.path, workspace: event.target.value || undefined })
-                    }
-                  >
-                    <option value="">No workspace</option>
-                    {workspaces.map((workspace) => (
-                      <option key={workspace.id} value={workspace.id}>
-                        {workspace.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <Menu
+                  className="move-menu"
+                  icon={<FolderInput size={14} />}
+                  title="Move to workspace"
+                  items={[
+                    { key: "", label: "No workspace" },
+                    ...workspaces.map((item) => ({ key: item.id, label: item.name, group: "Workspaces" })),
+                  ]}
+                  selected={project.workspace ?? ""}
+                  disabled={false}
+                  onSelect={(key) => send({ type: "move_project", path: project.path, workspace: key || undefined })}
+                />
               )}
               {project.path !== sessionCwd &&
                 !project.sessions.some((item) => statuses[item.file] === "running") &&
@@ -331,8 +336,8 @@ export function Sidebar({
           </button>
         </div>
         {editing === "" && (
-          <section className="project">
-            <div className="project-row">
+          <section className="workspace">
+            <div className="project-row workspace-row">
               <div className="project-toggle">
                 <Layers size={14} />
                 {nameInput("", (name) => send({ type: "create_workspace", name }), "Workspace name")}
@@ -343,13 +348,12 @@ export function Sidebar({
         {workspaces.map((workspace) => {
           const members = projects.filter((project) => project.workspace === workspace.id);
           const open = opened.has(workspace.id);
-          const chevron = open ? <ChevronDown size={14} /> : <ChevronRight size={14} />;
           return (
-            <section key={workspace.id} className="project workspace">
-              <div className="project-row">
+            // A box around the header and the projects of the workspace.
+            <section key={workspace.id} className="workspace">
+              <div className="project-row workspace-row">
                 {editing === workspace.id ? (
                   <div className="project-toggle">
-                    {chevron}
                     <Layers size={14} />
                     {nameInput(workspace.name, (name) => {
                       if (name) send({ type: "rename_workspace", id: workspace.id, name });
@@ -357,12 +361,16 @@ export function Sidebar({
                   </div>
                 ) : (
                   <>
-                    <button className="project-toggle" onClick={() => openWorkspace(workspace.id, !open)}>
-                      {chevron}
+                    <button
+                      className="project-toggle"
+                      onClick={() => openWorkspace(workspace.id, !open)}
+                      aria-expanded={open}
+                    >
                       <Layers size={14} />
                       <span className="project-name" onDoubleClick={() => edit(workspace.id)}>
                         {workspace.name}
                       </span>
+                      <span className="workspace-count">{members.length}</span>
                     </button>
                     <button
                       className="row-action"
@@ -372,7 +380,7 @@ export function Sidebar({
                       <X size={14} />
                     </button>
                     <button
-                      className="row-action new-project"
+                      className="row-action"
                       onClick={() => {
                         openWorkspace(workspace.id, true);
                         onPick(workspace.id);
@@ -380,6 +388,13 @@ export function Sidebar({
                       title="Add project"
                     >
                       <FolderPlus size={14} />
+                    </button>
+                    <button
+                      className="row-action workspace-chevron"
+                      onClick={() => openWorkspace(workspace.id, !open)}
+                      title={open ? "Fold workspace" : "Unfold workspace"}
+                    >
+                      {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                     </button>
                   </>
                 )}

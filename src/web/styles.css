@@ -217,15 +217,58 @@ textarea::placeholder {
   border-top: 1px solid var(--border);
 }
 
-/* The projects of a workspace, indented under a thin guide line below its chevron. */
+/* A workspace is a white box on the gray sidebar, around its header and its projects. */
+.workspace {
+  margin-top: 8px;
+  padding: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.sidebar-heading + .workspace {
+  margin-top: 6px;
+}
+
+.workspace-row {
+  color: var(--text);
+}
+
+/* The count follows the name. The free space is between the count and the actions. */
+.workspace-row .project-name {
+  flex: 0 1 auto;
+}
+
+.workspace-count {
+  flex: none;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--text-2);
+  background: rgb(29 29 31 / 0.06);
+  border-radius: 9px;
+}
+
+/* A hairline from edge to edge of the box separates the header from the projects. */
 .workspace-projects {
-  margin: 4px 0 0 16px;
-  padding-left: 4px;
-  border-left: 1px solid var(--border);
+  margin: 4px -4px 0;
+  padding: 4px 4px 0;
+  border-top: 1px solid var(--border);
 }
 
 .workspace-projects > .project:first-child {
   margin-top: 0;
+}
+
+/* In a box, space separates the projects. */
+.workspace-projects > .project + .project {
+  margin-top: 6px;
+  padding-top: 0;
+  border-top: none;
 }
 
 .workspace-empty {
@@ -248,6 +291,8 @@ textarea::placeholder {
 }
 
 .project-row {
+  /* The list of the move menu opens below the row. */
+  position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -262,9 +307,14 @@ textarea::placeholder {
   flex: 1;
   align-self: stretch;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
   text-align: left;
+}
+
+.project-icon {
+  flex: none;
+  color: var(--warm);
 }
 
 .project-name-input {
@@ -304,29 +354,30 @@ textarea::placeholder {
 .sidebar-heading .row-action,
 .project-row .new-orchestrator,
 .project-row .new-session,
-.project-row .new-project,
+.workspace-row .workspace-chevron,
 .project-row:hover .row-action,
 .session-row:hover .row-action,
 .row-action:focus-visible,
-.move-project:focus-within {
+.row-action[aria-expanded="true"] {
   opacity: 1;
 }
 
-/* The list of the move control is invisible over its icon. A click on the icon opens the native list. */
-.move-project {
-  position: relative;
+/* The list opens below the row and ends at its right edge, so it stays inside the sidebar. */
+.move-menu {
+  position: static;
 }
 
-.move-project select {
-  position: absolute;
-  inset: 0;
-  /* A smaller font makes iOS zoom the page when the list opens. */
-  font-size: 16px;
-  opacity: 0;
-  cursor: pointer;
+.move-menu .menu-panel {
+  top: calc(100% + 2px);
+  right: 4px;
+  bottom: auto;
+  left: auto;
+  font-weight: 400;
+  transform-origin: top right;
 }
 
-.row-action:hover {
+.row-action:hover,
+.row-action[aria-expanded="true"] {
   color: var(--text);
   background: rgb(29 29 31 / 0.06);
 }
