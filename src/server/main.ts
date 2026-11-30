@@ -1,8 +1,10 @@
+import { once } from "node:events";
 import { type WebSocket, WebSocketServer } from "ws";
 import { parseClientMessage } from "./client-message.ts";
 import { handle, starting } from "./handle.ts";
-import { send, statusMessage, tasksMessage } from "./messages.ts";
-import { allTasks, getOrchestrators, listProjects, projectPaths } from "./projects.ts";
+import { projectsMessage, send, statusMessage, tasksMessage } from "./messages.ts";
+import { allTasks, getOrchestrators, loadProjects, projectPaths } from "./projects.ts";
+import { refreshCheckouts } from "./checkouts.ts";
 import { aborts, release, report, WORKTREES_DIR } from "./sessions.ts";
 import { clients, views } from "./state.ts";
 import { isActive } from "./tasks.ts";
@@ -25,6 +27,26 @@ const HEARTBEAT_MS = 30 * 1000;
 // The largest message from a page. A voice recording or an image in a prompt arrives as base64 in one message.
 const MAX_MESSAGE_BYTES = 32 * 1024 * 1024;
 
+let ready = false;
+const server = new WebSocketServer({
+  host: HOST,
+  port: PORT,
+  path: "/ws",
+  maxPayload: MAX_MESSAGE_BYTES,
+  verifyClient: ({ origin }: { origin: string }) => ready && ALLOWED_ORIGINS.has(origin),
+});
+// Binding is the single-instance guard. Read the authoritative state only after acquiring it.
+await once(server, "listening");
+// Replaying an update can launch a setup command before the UI is ready.
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+  process.once(signal, () => {
+    for (const abort of aborts.values()) abort.abort();
+    process.kill(process.pid, signal);
+  });
+}
+loadProjects();
+await refreshCheckouts();
+
 // Delete the worktrees and branches that no active task owns. No task can start during the sweep.
 await removeLeftovers(
   WORKTREES_DIR,
@@ -35,34 +57,18 @@ await removeLeftovers(
 );
 
 // The updates that the last server run did not deliver. `report` commits the changes of a worktree task first.
+const recovery: Promise<void>[] = [];
 for (const path of projectPaths()) {
   for (const { tasks } of getOrchestrators(path)) {
     for (const task of tasks.filter((item) => item.status === "review" && item.pending)) {
-      report(path, task, { ...task }).catch((error: unknown) =>
+      recovery.push(report(path, task).catch((error: unknown) =>
         console.error(`Could not send the update of task ${task.id}:`, error),
-      );
+      ));
     }
   }
 }
 
-const server = new WebSocketServer({
-  host: HOST,
-  port: PORT,
-  path: "/ws",
-  maxPayload: MAX_MESSAGE_BYTES,
-  verifyClient: ({ origin }: { origin: string }) => ALLOWED_ORIGINS.has(origin),
-});
-
-server.on("listening", () => console.log(`Pi UI server on ws://${HOST}:${PORT}/ws`));
-
-// A setup command runs in its own process group, so Ctrl+C does not reach it. Aborting kills the group at once. Then the
-// signal goes to the server again, so it ends as it did without the handler.
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-  process.once(signal, () => {
-    for (const abort of aborts.values()) abort.abort();
-    process.kill(process.pid, signal);
-  });
-}
+await Promise.all(recovery);
 
 // The pages that answered the last ping.
 const alive = new WeakSet<WebSocket>();
@@ -82,13 +88,18 @@ server.on("connection", (socket) => {
   send(socket, { type: "remote", url: REMOTE_URL });
   send(socket, statusMessage());
   send(socket, tasksMessage());
-  void listProjects().then((projects) => send(socket, { type: "projects", projects }));
+  void projectsMessage().then((message) => send(socket, message));
 
-  socket.on("message", (data) => {
-    // The parse is inside the chain, so a malformed message gives an error and the server keeps running.
-    Promise.resolve()
-      .then(() => handle(socket, parseClientMessage(String(data))))
-      .catch((error: unknown) => send(socket, { type: "error", message: error instanceof Error ? error.message : String(error) }));
+  socket.on("message", async (data) => {
+    let message;
+    try {
+      message = parseClientMessage(String(data));
+      await handle(socket, message);
+    } catch (error) {
+      const request = message?.type === "prompt" || message?.type === "transcribe"
+        ? { type: message.type, id: message.id, file: message.file } : undefined;
+      send(socket, { type: "error", message: error instanceof Error ? error.message : String(error), request });
+    }
   });
 
   socket.on("close", () => {
@@ -99,3 +110,5 @@ server.on("connection", (socket) => {
     if (file) release(file);
   });
 });
+ready = true;
+console.log(`Pi UI server on ws://${HOST}:${PORT}/ws`);

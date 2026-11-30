@@ -29,30 +29,52 @@ Open http://localhost:5173. The backend listens on `127.0.0.1:3001`.
 Your terminal Pi continues to work normally; the UI starts separate processes
 from the same installation. Pi upgrades may require updating this integration.
 
-## Orchestrator
+If a prompt is rejected or its delivery is uncertain after a disconnect, **Restore draft** recovers its text and
+attachments alongside any newer edits. Check the chat before resending. Drafts stay in the open browser tab.
 
-An orchestrator solves one problem of a project with subagents. The workflow button in a project row of the sidebar
-starts the orchestrator of that project. The button opens the empty orchestrator of the project when it has one (an
-orchestrator without a message). Otherwise it starts a new orchestrator. For the next problem, start a new orchestrator
-with a fresh context.
+## Workspaces
 
-A project can have many orchestrators. The sidebar lists them under the project, newest first, above the sessions, with
-a workflow icon. A row shows "New orchestrator" until the first message of the orchestrator gives it a title.
-**New orchestrator** in the header of an orchestrator works the same way. So a project has at most 1 empty
-orchestrator. The other orchestrators stay.
+A workspace groups projects in the sidebar, such as the repositories of one product. It changes only the sidebar.
+The folders on disk do not move, and each project keeps its own sessions, multi-agent sessions, and branch.
 
-The subagent sessions of an orchestrator show as child rows under its row, in the start order of the tasks. They do not
-show in the list of sessions. An orchestrator with child rows has a chevron. The chevron folds and unfolds the child
-rows, and a click on the title still opens the orchestrator. Orchestrators start folded. An orchestrator also shows its
-child rows while the page shows one of its task sessions. A child row works like a session row, with its own **X**.
-The **X** of a child row is hidden while its task is running or in review. An orchestrator and the sessions of its tasks
-cannot be forked.
+- The layers button in the **Projects** heading creates a workspace. Type its name, then press Enter.
+- The folder button of a workspace row opens the start screen. The project of the folder that you pick goes into the
+  workspace.
+- The move button of a project row puts the project into a workspace, or takes it out with **No workspace**. It shows
+  only when a workspace exists.
+- Double-click the name of a workspace to rename it.
+- The **X** of a workspace row removes the workspace. Its projects stay in the sidebar, without a workspace.
 
-The **X** of an orchestrator row removes the orchestrator from the sidebar, with the sessions of its tasks. When tasks
-are running or in review, the UI asks first, because their unfinished work is lost. The server cancels the active tasks:
-their subagents stop, and the worktrees and branches of the tasks that have them are deleted. The session files stay.
-The **X** is hidden while the orchestrator runs. When you remove a project, its orchestrators are removed in the same
-way.
+Workspaces start folded. Projects without a workspace show below the workspaces. Pi-UI keeps the workspaces in
+`~/.pi-ui/projects.json`.
+
+## Multi-agent sessions
+
+A multi-agent session solves one problem of a project with subagents. You talk to its orchestrator. The orchestrator
+plans the work and gives tasks to subagents.
+
+The new session button in a project row of the sidebar opens a menu. **Single agent** starts a session of that project.
+**Multi-agent** opens the empty multi-agent session of the project when it has one (a multi-agent session without a
+message). Otherwise it starts a new multi-agent session. For the next problem, start a new multi-agent session with a
+fresh context.
+
+A project can have many multi-agent sessions. The sidebar lists them under the project, newest first, above the
+sessions, with a workflow icon. A row shows "New multi-agent session" until the first message gives it a title.
+**New multi-agent session** in the header of a multi-agent session works the same way. So a project has at most 1
+empty multi-agent session. The other multi-agent sessions stay.
+
+The subagent sessions of a multi-agent session show as child rows under its row, in the start order of the tasks. They
+do not show in the list of sessions. A multi-agent session with child rows has a chevron. The chevron folds and unfolds
+the child rows, and a click on the title still opens the multi-agent session. Multi-agent sessions start folded. A
+multi-agent session also shows its child rows while the page shows one of its task sessions. A child row works like a
+session row, with its own **X**. The **X** of a child row is hidden while its task is running or in review. A
+multi-agent session and the sessions of its tasks cannot be forked.
+
+The **X** of a multi-agent session row removes the multi-agent session from the sidebar, with the sessions of its tasks.
+When tasks are running or in review, the UI asks first, because their unfinished work is lost. The server cancels the
+active tasks: their subagents stop, and the worktrees and branches of the tasks that have them are deleted. The session
+files stay. The **X** is hidden while the orchestrator runs. When you remove a project, its multi-agent sessions are
+removed in the same way.
 
 1. You discuss the problem with the orchestrator. It splits the problem into tasks. A task is a title and a free-text
    prompt. The orchestrator delegates work that is large, that can run in parallel, or that would fill its context,
@@ -65,34 +87,38 @@ way.
 3. Tasks that must fit together get a shared contract: interfaces, types, names, and decisions. The prompt of each task
    has the goal, the owned files, the inputs, the outputs, and the acceptance criteria with the checks to run. A
    subagent does not see the conversation, so a prompt must stand alone. Owned files are optional. A file belongs to
-   only one active task. Two tasks that need the same file run one after the other.
+   only one active task across all orchestrators of the project. Two tasks that need the same file run one after the other.
 4. A task that changes files starts only after you agree to the plan: the prompts, the contract, and the setup command.
    A task that changes nothing, such as research, can start without approval. Its prompt says `Do not change files.`
 5. A task with a worktree gets a new git worktree in `~/.pi-ui/worktrees/<orchestrator id>/task-<task id>` and a new
    branch from the last commit. The server runs the setup command of the plan in the worktree, such as `npm ci`, and
    then starts the subagent there. When a run ends, the server commits the changes on the task branch. The task goes
-   to review. The orchestrator reviews the branch, and sends corrections or merges it with `git`. After the merge, it
-   accepts the task with `finish_task`. The server then stops the subagent and deletes the worktree and the branch.
-   It also deletes them when the orchestrator cancels a task, when you remove the orchestrator, or when you remove the
-   project. If the cleanup of a task fails, the task goes back to review, and `cancel_task` tries the cleanup again.
+   to review. The orchestrator reads `git diff <base>..<branch>` from the project folder, then sends corrections or
+   merges the branch. After the merge, it calls `close_task` with outcome `finish`. The server stops the subagent
+   and deletes the worktree and branch. With your approval, the orchestrator can use outcome `cancel` to discard an
+   unmerged task. Removing the multi-agent session or project also deletes its task worktrees and branches. If cleanup
+   fails, the task returns to review. The orchestrator can retry cleanup with outcome `cancel` after your approval.
 6. A task without a worktree starts the subagent in the project folder. The server makes no commit and reads no diff.
    When a run ends, the task goes to review, and the orchestrator gets the answer of the subagent. The orchestrator
-   closes the task with `finish_task`. The changes stay uncommitted in the project folder. The orchestrator reviews
-   them with `git status` and `git diff`, and commits them only when the approved plan says so.
+   uses `close_task` with outcome `finish`. The changes stay uncommitted in the project folder. The orchestrator
+   reviews them with `git status` and `git diff`, and commits them only when the approved plan says so.
 7. Each task update has the full last answer of the subagent and the tasks that still run. For a task with a worktree,
    it also has the branch and the changed files, with the changed files outside the owned files. The server holds the
    updates while the orchestrator runs, and sends them one at a time when it is idle. It drops an update when its task
-   has left review in the meantime, for example after `cancel_task`. The orchestrator waits for the tasks that still
+   has left review in the meantime, for example after cancellation. The orchestrator waits for the tasks that still
    run when it needs their results. It does not poll. After a server restart, the orchestrator gets the task updates
-   that it did not get before. `finish_task` refuses a worktree that is not on its task branch.
+   that it did not get before. `close_task` with outcome `finish` refuses a worktree that is not on its task branch.
+8. For a status check, `inspect_tasks` gives one line per task. With a task id, it shows that task's details and its
+   subagent's latest text. For an active worktree it lists the branch, base commit, and changed file names, not the diff.
+   Inspection does not ask the subagent for another answer.
 
 - At startup, the server deletes each worktree folder and each `pi-ui/*` branch that no running task or task in review
   owns. This removes what a crash or a failed cleanup left behind.
 - A task with a worktree needs a project that is the top folder of a git repository, with at least one commit and no
   uncommitted changes. A task without a worktree has no such need. A project with uncommitted changes from a task
   without a worktree cannot start a task with a worktree until you commit or discard them.
-- The task board on the right shows the tasks of the orchestrator on the page, or of the orchestrator of the subagent
-  session on the page. A click on a card opens the session of its task. You can type in the session of a running task
+- The task board on the right shows the tasks of the multi-agent session on the page, or of the multi-agent session of
+  the subagent session on the page. A click on a card opens the session of its task. You can type in the session of a running task
   or a task in review. A done or cancelled task accepts no prompts.
 - The orchestrator has read tools, `bash` for git, merges, and checks, and its task tools. It does not edit files.
 - Subagents have all tools. There are no agent types: the prompt of a task gives the role of its subagent. Only an
@@ -105,8 +131,8 @@ subagent to skip the discussion step of an `AGENTS.md`, because the orchestrator
 Subagents use the model and thinking level from **Settings > Subagents**. Pi uses its default while a value is not set.
 The choice applies to new subagents. A subagent session keeps its model when it opens again.
 
-Pi-UI also remembers the last model and thinking level of chats and of orchestrators, in `~/.pi-ui/settings.json`. It
-uses them for new sessions of that kind.
+Pi-UI also remembers the last model and thinking level of sessions and of multi-agent sessions, in
+`~/.pi-ui/settings.json`. It uses them for new sessions of that kind.
 
 ## Git branch
 
@@ -115,9 +141,9 @@ project. Open it to switch to a local branch. To make a new branch from the
 current commit, type its name in the search field and choose **Create branch**.
 The picker does not show when the folder is not in a git repository.
 
-All sessions of a project share the same folder. A switch changes the files for
-all of them. A switch is blocked while a session of the project runs, or while
-an orchestrator of the project has tasks that are running or in review. The
+All sessions in a Git checkout share its files, even when opened from different
+subfolders. A switch is blocked while a session in that checkout starts or runs, or while
+an orchestrator in the checkout has tasks that are running or in review. The
 picker is then disabled, and its tooltip gives the reason.
 
 A subagent session of a task shows the branch of its work folder: the task branch for a task with a worktree, and

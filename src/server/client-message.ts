@@ -19,9 +19,9 @@ const images: Check = (value) =>
 
 // The field checks of each message type. A type that is not here is unknown.
 const FIELDS: { [Type in ClientMessage["type"]]: Record<string, Check> } = {
-  start: { cwd: text, file: optional(text) },
+  start: { cwd: text, file: optional(text), workspace: optional(text) },
   orchestrator: { cwd: text },
-  prompt: { file: text, text, images, streamingBehavior: oneOf("steer", "followUp") },
+  prompt: { file: text, text, images, streamingBehavior: oneOf("steer", "followUp"), id: text },
   abort: { file: text },
   set_model: { file: text, provider: text, modelId: text },
   set_thinking_level: { file: text, level: oneOf("off", "minimal", "low", "medium", "high", "xhigh") },
@@ -33,10 +33,14 @@ const FIELDS: { [Type in ClientMessage["type"]]: Record<string, Check> } = {
   switch_branch: { file: text, branch: text, create: flag },
   remove_project: { path: text },
   rename_project: { path: text, name: text },
+  move_project: { path: text, workspace: optional(text) },
+  create_workspace: { name: text },
+  rename_workspace: { id: text, name: text },
+  remove_workspace: { id: text },
   remove_session: { file: text },
   list_folders: { path: text },
   get_usage: {},
-  transcribe: { audio: text, mimeType: text },
+  transcribe: { audio: text, mimeType: text, file: text, id: text },
   ping: {},
 };
 

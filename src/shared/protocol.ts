@@ -47,15 +47,18 @@ export type BranchInfo = {
 
 /** Messages from the browser to the server. */
 export type ClientMessage =
-  /** Show a new session in `cwd`, or the session in `file`. A session that is not live starts in a new Pi process. */
-  | { type: "start"; cwd: string; file?: string }
+  /**
+   * Show a new session in `cwd`, or the session in `file`. A session that is not live starts in a new Pi process. With
+   * `workspace`, the project of `cwd` goes into that workspace.
+   */
+  | { type: "start"; cwd: string; file?: string; workspace?: string }
   /**
    * Show the empty orchestrator of the project in `cwd`, or a new one when it has none. Each orchestrator solves one
    * problem.
    */
   | { type: "orchestrator"; cwd: string }
   /** Pi uses `streamingBehavior` only during a run. In an idle session, the prompt starts a run. */
-  | { type: "prompt"; file: string; text: string; images: PromptImage[]; streamingBehavior: StreamingBehavior }
+  | { type: "prompt"; id: string; file: string; text: string; images: PromptImage[]; streamingBehavior: StreamingBehavior }
   /** Clear the queue, then stop the run. The queued text comes back in a `restore` message. */
   | { type: "abort"; file: string }
   | { type: "set_model"; file: string; provider: string; modelId: string }
@@ -72,6 +75,12 @@ export type ClientMessage =
   | { type: "switch_branch"; file: string; branch: string; create: boolean }
   | { type: "remove_project"; path: string }
   | { type: "rename_project"; path: string; name: string }
+  /** Put the project in `path` into `workspace`, or out of its workspace when `workspace` is absent. */
+  | { type: "move_project"; path: string; workspace?: string }
+  | { type: "create_workspace"; name: string }
+  | { type: "rename_workspace"; id: string; name: string }
+  /** Its projects stay, without a workspace. */
+  | { type: "remove_workspace"; id: string }
   /** An orchestrator goes with the sessions of its tasks. Its active tasks are cancelled. */
   | { type: "remove_session"; file: string }
   /** List the subfolders of `path`, or of the home folder when `path` is empty. */
@@ -79,7 +88,7 @@ export type ClientMessage =
   /** Ask for the usage of the last 30 days. The answer is a `usage` message. */
   | { type: "get_usage" }
   /** Ask for the text of a voice recording. `audio` is base64 data without a `data:` URL prefix. */
-  | { type: "transcribe"; audio: string; mimeType: string }
+  | { type: "transcribe"; id: string; file: string; audio: string; mimeType: string }
   /** Ask for a `pong`, to check that the connection is alive. */
   | { type: "ping" };
 
@@ -91,8 +100,20 @@ export type SessionSummary = { file: string; title: string; unread: boolean };
 /** A live session runs now, or it is warm: idle, with a Pi process that is ready. */
 export type SessionStatus = "running" | "warm";
 
-/** The orchestrator sessions of a project, newest first. They are not in `sessions`. */
-export type Project = { path: string; name?: string; sessions: SessionSummary[]; orchestrators: SessionSummary[] };
+/**
+ * The orchestrator sessions of a project, newest first. They are not in `sessions`. `workspace` is the id of the
+ * workspace of the project. It is absent when the project is in no workspace.
+ */
+export type Project = {
+  path: string;
+  name?: string;
+  workspace?: string;
+  sessions: SessionSummary[];
+  orchestrators: SessionSummary[];
+};
+
+/** A named group of projects in the sidebar. It changes only the sidebar, not the folders on disk. */
+export type Workspace = { id: string; name: string };
 
 /** The tasks of an orchestrator run in parallel. A task is active while it is `running` or in `review`. A task with a worktree keeps it during that time. */
 export type TaskStatus = "running" | "review" | "done" | "cancelled";
@@ -137,9 +158,10 @@ export type ServerMessage =
   | { type: "snapshot"; session: SessionSnapshot | null }
   /** A new Pi process starts. The next snapshot or error ends the wait. */
   | { type: "starting" }
-  | { type: "projects"; projects: Project[] }
+  /** The workspaces are in creation order. */
+  | { type: "projects"; projects: Project[]; workspaces: Workspace[] }
   /** The status of each live session, by session file. A session that is not in the list is cold. */
-  | { type: "status"; sessions: Record<string, SessionStatus> }
+  | { type: "status"; sessions: Record<string, SessionStatus>; branchBlocks: Record<string, string> }
   /** The tasks of each orchestrator in start order, by the session file of the orchestrator. */
   | { type: "tasks"; tasks: Record<string, TaskSummary[]> }
   | { type: "folders"; listing: FolderListing }
@@ -153,9 +175,10 @@ export type ServerMessage =
   /** The text of the queued messages that an abort removed, for the composer of the session in `file`. */
   | { type: "restore"; file: string; text: string }
   /** The text of the voice recording of a `transcribe` message, for the composer. */
-  | { type: "transcript"; text: string }
+  | { type: "transcript"; id: string; file: string; text: string }
+  | { type: "prompt_accepted"; id: string; file: string }
   /** The usage of each local day of the last 30 days, oldest first, today last. A day without use has zeros. */
   | { type: "usage"; days: UsageDay[] }
   /** The answer to a `ping`. */
   | { type: "pong" }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string; request?: { type: "prompt" | "transcribe"; id: string; file: string } };

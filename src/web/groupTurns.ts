@@ -2,12 +2,13 @@ import type { AgentMessage, AssistantMessage } from "../shared/chat-state.ts";
 
 /**
  * The steps of a collapsed turn. `first` and `last` are indexes in the messages of the turn: the steps are the messages
- * from `first` up to, but not including, `last`. `duration` is absent while the answer streams.
+ * from `first` up to, but not including, `last`. `duration` is absent while the turn runs.
  */
 type Work = {
   first: number;
   last: number;
-  tools: number;
+  /** The number of failed tool calls. */
+  errors: number;
   duration?: number;
   /** True when the answer has thinking. It shows in the group, and only its text shows below. */
   thinking: boolean;
@@ -23,17 +24,17 @@ function startsTurn(message: AgentMessage): boolean {
   return message.role === "user" || (message.role === "custom" && message.customType === "task_update");
 }
 
-function countTools(messages: AgentMessage[]): number {
-  return messages.flatMap((message) =>
-    message.role === "assistant" ? message.content.filter((block) => block.type === "toolCall") : [],
-  ).length;
+/** The number of failed tool calls in the messages. */
+function countErrors(messages: AgentMessage[]): number {
+  return messages.filter((message) => message.role === "toolResult" && message.isError).length;
 }
 
 /**
  * A user message or a task update starts a turn. A turn before a task update of the same exchange collapses fully. The
- * last turn of an exchange collapses its steps as soon as its answer has text.
+ * last turn of an exchange collapses all its steps while it runs, and its steps before the answer when the answer has
+ * text. A turn that stops with no answer collapses its steps before its last message.
  */
-export function groupTurns(items: AgentMessage[], streaming: AssistantMessage | null): Turn[] {
+export function groupTurns(items: AgentMessage[], streaming: AssistantMessage | null, running: boolean): Turn[] {
   const turns: Turn[] = [];
   for (let start = 0, end = 0; start < items.length; start = end) {
     end = start + 1;
@@ -46,12 +47,12 @@ export function groupTurns(items: AgentMessage[], streaming: AssistantMessage | 
       continue;
     }
     const final = turn[last] as AssistantMessage;
-    const duration = final === streaming ? undefined : final.timestamp + (final.durationMs ?? 0) - turn[0].timestamp;
+    const duration = final.timestamp + (final.durationMs ?? 0) - turn[0].timestamp;
     if (end < items.length && items[end].role !== "user") {
       turns.push({
         start,
         messages: turn,
-        work: { first, last: turn.length, tools: countTools(turn.slice(first)), duration, thinking: false, earlier: true },
+        work: { first, last: turn.length, errors: countErrors(turn.slice(first)), duration, thinking: false, earlier: true },
       });
       continue;
     }
@@ -60,15 +61,41 @@ export function groupTurns(items: AgentMessage[], streaming: AssistantMessage | 
       !final.content.some((block) => block.type === "toolCall") &&
       (final === streaming || final.stopReason === "stop");
     const thinking = final.content.some((block) => block.type === "thinking" && block.thinking.trim());
-    if (answer && (last > first || thinking)) {
-      turns.push({
-        start,
-        messages: turn,
-        work: { first, last, tools: countTools(turn.slice(first, last)), duration, thinking, earlier: false },
-      });
-    } else {
-      turns.push({ start, messages: turn });
+    if (answer) {
+      const work =
+        last > first || thinking
+          ? {
+              first,
+              last,
+              errors: countErrors(turn.slice(first, last)),
+              duration: final === streaming ? undefined : duration,
+              thinking,
+              earlier: false,
+            }
+          : undefined;
+      turns.push({ start, messages: turn, work });
+      continue;
     }
+    if (running && end === items.length) {
+      // A streaming message has no blocks at its start. The turn collapses when it has a step.
+      const work = turn.some((message) => message.role === "assistant" && message.content.length > 0)
+        ? {
+            first,
+            last: turn.length,
+            errors: countErrors(turn.slice(first)),
+            duration: undefined,
+            thinking: false,
+            earlier: false,
+          }
+        : undefined;
+      turns.push({ start, messages: turn, work });
+      continue;
+    }
+    const work =
+      last > first
+        ? { first, last, errors: countErrors(turn.slice(first, last)), duration, thinking: false, earlier: false }
+        : undefined;
+    turns.push({ start, messages: turn, work });
   }
   return turns;
 }

@@ -4,20 +4,23 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { WebSocket } from "ws";
 import type { ClientMessage } from "../shared/protocol.ts";
+import { blockedCheckouts, checkout, refreshCheckouts, switching } from "./checkouts.ts";
 import { listFolders, toPath } from "./folders.ts";
 import {
   broadcast,
   broadcastProjects,
+  broadcastTasks,
   knownModels,
   refresh,
   send,
   sendBranch,
   sendProjectBranches,
-  tasksMessage,
+  statusMessage,
 } from "./messages.ts";
 import {
   addOrchestrator,
   addProject,
+  createWorkspace,
   findOrchestrator,
   findTask,
   getOrchestrators,
@@ -25,10 +28,13 @@ import {
   keepSession,
   listProjects,
   markRead,
+  moveProject,
   removeOrchestrator,
   removeProject,
   renameProject,
+  renameWorkspace,
   removeSession,
+  removeWorkspace,
   saveTasks,
 } from "./projects.ts";
 import { forkSession } from "./session-files.ts";
@@ -42,6 +48,7 @@ import {
   prepareSpares,
   register,
   release,
+  sendPrompt,
   stopSession,
   takeSpare,
   WORKTREES_DIR,
@@ -56,8 +63,11 @@ import { switchBranch } from "./worktrees.ts";
 // The session files of Pi, which the usage dashboard reads.
 const SESSIONS_DIR = join(homedir(), ".pi", "agent", "sessions");
 
-/** Show a new session in `folder`, or the session in `file`, on the page of `socket`. */
-async function start(socket: WebSocket, folder: string, file?: string): Promise<void> {
+/**
+ * Show a new session in `folder`, or the session in `file`, on the page of `socket`. With `workspace`, the project of
+ * `folder` goes into that workspace.
+ */
+async function start(socket: WebSocket, folder: string, file?: string, workspace?: string): Promise<void> {
   // A saved session can be gone: removed, or a new session that stopped before Pi saved it. The page shows the start
   // screen. The check runs first, so a removed project is not added again.
   if (file && !sessions.has(file) && !opening.has(file) && !isKept(file)) {
@@ -66,8 +76,10 @@ async function start(socket: WebSocket, folder: string, file?: string): Promise<
   const cwd = toPath(folder);
   const info = await stat(cwd).catch(() => undefined);
   if (!info?.isDirectory()) throw new Error(`Folder not found: ${folder}`);
-  // The sidebar changes only for a new project. Then it shows the project before the session opens.
-  if (addProject(cwd)) await broadcastProjects();
+  // The sidebar changes only for a new project or a move. Then it shows the project before the session opens.
+  const added = addProject(cwd);
+  const moved = workspace !== undefined && moveProject(cwd, workspace);
+  if (added || moved) await broadcastProjects();
 
   // A session that the sidebar lists can be removed while it opens.
   const listed = file !== undefined && isKept(file);
@@ -137,12 +149,14 @@ async function dropOrchestrator(file: string): Promise<void> {
     release(viewed);
     send(socket, { type: "snapshot", session: null });
   }
-  broadcast(tasksMessage());
-  await broadcastProjects();
   const active = orchestrator.tasks.filter(isActive);
   for (const task of active) task.status = "cancelled";
   // The project folder can be gone. Then the cleanup of a task fails, but the orchestrator still goes.
-  const results = await Promise.allSettled([stopSession(orchestrator.file), ...active.map((task) => closeTask(path, task))]);
+  const cleanup = Promise.allSettled([stopSession(orchestrator.file), ...active.map((task) => closeTask(path, task))]);
+  broadcastTasks();
+  await broadcastProjects();
+  const results = await cleanup;
+  broadcast(statusMessage());
   for (const result of results) {
     if (result.status === "rejected") console.error("Could not clean up the orchestrator:", result.reason);
   }
@@ -167,7 +181,7 @@ export async function handle(socket: WebSocket, message: ClientMessage): Promise
     case "list_folders":
       return send(socket, { type: "folders", listing: await listFolders(message.path) });
     case "transcribe":
-      return send(socket, { type: "transcript", text: await transcribe(message.audio, message.mimeType) });
+      return send(socket, { type: "transcript", id: message.id, file: message.file, text: await transcribe(message.audio, message.mimeType) });
     case "get_usage":
       return send(socket, { type: "usage", days: await readUsage(SESSIONS_DIR, new Date()) });
     case "get_subagent":
@@ -183,7 +197,9 @@ export async function handle(socket: WebSocket, message: ClientMessage): Promise
     case "start":
     case "orchestrator": {
       const run = (starting.get(socket) ?? Promise.resolve()).then(() =>
-        message.type === "start" ? start(socket, message.cwd, message.file) : startOrchestrator(socket, message.cwd),
+        message.type === "start"
+          ? start(socket, message.cwd, message.file, message.workspace)
+          : startOrchestrator(socket, message.cwd),
       );
       starting.set(socket, run.catch(() => {}));
       return run;
@@ -195,6 +211,18 @@ export async function handle(socket: WebSocket, message: ClientMessage): Promise
       return broadcastProjects();
     case "rename_project":
       renameProject(message.path, message.name);
+      return broadcastProjects();
+    case "move_project":
+      moveProject(message.path, message.workspace);
+      return broadcastProjects();
+    case "create_workspace":
+      createWorkspace(message.name);
+      return broadcastProjects();
+    case "rename_workspace":
+      renameWorkspace(message.id, message.name);
+      return broadcastProjects();
+    case "remove_workspace":
+      removeWorkspace(message.id);
       return broadcastProjects();
     case "remove_session":
       // An orchestrator goes with its tasks.
@@ -227,13 +255,13 @@ export async function handle(socket: WebSocket, message: ClientMessage): Promise
         task.direct = true;
         saveTasks();
       }
-      await session.pi.send({
+      await sendPrompt(session, {
         type: "prompt",
         message: message.text,
         images: message.images,
         streamingBehavior: message.streamingBehavior,
       });
-      return;
+      return send(socket, { type: "prompt_accepted", id: message.id, file: session.file });
     }
     case "abort": {
       // As with Esc in the TUI, queued messages go back to the composer. Otherwise they run after the abort.
@@ -247,17 +275,23 @@ export async function handle(socket: WebSocket, message: ClientMessage): Promise
       return sendBranch(socket, session);
     case "switch_branch": {
       if (task) throw new Error("A task session cannot switch the branch.");
-      if ([...sessions.values()].some((other) => other.cwd === session.cwd && other.state.running)) {
-        throw new Error("A session of this project is running. Wait until it ends.");
-      }
-      if (getOrchestrators(session.cwd).some((orchestrator) => orchestrator.tasks.some(isActive))) {
-        throw new Error("An orchestrator of this project has tasks that are running or in review. Finish or cancel them first.");
-      }
       // The startup sweep deletes the `pi-ui/*` branches that no task owns.
       if (message.branch.startsWith("-") || message.branch.startsWith("pi-ui/")) {
         throw new Error("A branch name cannot start with - or pi-ui/.");
       }
-      await switchBranch(session.cwd, message.branch, message.create);
+      // A project may have become a repo since it opened. Resolve identities before the synchronous check and reservation.
+      await refreshCheckouts();
+      const root = checkout(session.cwd);
+      const reason = blockedCheckouts().get(root);
+      if (reason) throw new Error(reason);
+      switching.add(root);
+      broadcast(statusMessage());
+      try {
+        await switchBranch(root, message.branch, message.create);
+      } finally {
+        switching.delete(root);
+        broadcast(statusMessage());
+      }
       return sendProjectBranches(session.cwd);
     }
     case "set_model":
@@ -270,7 +304,7 @@ export async function handle(socket: WebSocket, message: ClientMessage): Promise
       return rememberChoice(session);
     case "fork": {
       if (findOrchestrator(session.file) || findTask(session.file)) {
-        throw new Error("An orchestrator or a task session cannot be forked.");
+        throw new Error("A multi-agent session or a task session cannot be forked.");
       }
       const taken = (await listProjects()).find((project) => project.path === session.cwd)?.sessions.map((item) => item.title) ?? [];
       const file = await forkSession(session.file, message.timestamp, taken);

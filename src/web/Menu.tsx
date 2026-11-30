@@ -7,8 +7,8 @@ type MenuProps = {
   /** An extra class of the menu, for its styles. */
   className?: string;
   icon: ReactNode;
-  /** The text on the pill. */
-  label: string;
+  /** The text on the pill. Without it, the trigger is an icon button. */
+  label?: string;
   title: string;
   /** Items of the same group must be next to each other. */
   items: MenuItem[];
@@ -125,7 +125,7 @@ export function Menu({
     <div className={className ? `menu ${className}` : "menu"} ref={rootRef}>
       <button
         ref={buttonRef}
-        className="pill"
+        className={label === undefined ? "row-action" : "pill"}
         onClick={() => (open ? setOpen(false) : show())}
         disabled={disabled}
         title={title}
@@ -133,8 +133,12 @@ export function Menu({
         aria-expanded={open}
       >
         {icon}
-        <span className="pill-label">{label}</span>
-        <ChevronDown size={12} />
+        {label !== undefined && (
+          <>
+            <span className="pill-label">{label}</span>
+            <ChevronDown size={12} />
+          </>
+        )}
       </button>
       {open && (
         <div className="menu-panel" onKeyDown={onKeyDown}>

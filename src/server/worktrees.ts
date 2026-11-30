@@ -1,11 +1,11 @@
 import { execFile, spawn } from "node:child_process";
-import { readdir, rm } from "node:fs/promises";
+import { readdir, realpath, rm } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { promisify } from "node:util";
 import type { BranchInfo } from "../shared/protocol.ts";
 
 const exec = promisify(execFile);
-// Diffs can be long.
+// A repository can have many changed files.
 const MAX_BUFFER = 64 * 1024 * 1024;
 // The error of a failed setup command keeps only the end of its output.
 const OUTPUT_LIMIT = 2000;
@@ -13,6 +13,11 @@ const OUTPUT_LIMIT = 2000;
 async function git(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await exec("git", args, { cwd, maxBuffer: MAX_BUFFER });
   return stdout;
+}
+
+export async function worktreeRoot(dir: string): Promise<string | undefined> {
+  const top = await git(dir, ["rev-parse", "--show-toplevel"]).catch(() => "");
+  return top ? realpath(top.replace(/\r?\n$/, "")) : undefined;
 }
 
 /**
@@ -125,11 +130,6 @@ export async function changedFiles(dir: string, base: string): Promise<string[]>
     git(dir, ["ls-files", "--others", "--exclude-standard", "-z"]),
   ]);
   return [...tracked.split("\0"), ...untracked.split("\0")].filter(Boolean);
-}
-
-/** The diff of the worktree `dir` since the commit `base`. A new file shows only after it is committed. */
-export function diffSince(dir: string, base: string): Promise<string> {
-  return git(dir, ["diff", base]);
 }
 
 /** True when `branch` is merged into the current branch of the repository in `path`. */

@@ -11,6 +11,7 @@ import {
   MessageView,
   type MessageViewProps,
   Skeleton,
+  Steps,
   type ToolResults,
   WorkGroup,
   Working,
@@ -18,6 +19,7 @@ import {
 import { SessionFooter } from "./SessionFooter.tsx";
 import { Settings } from "./Settings.tsx";
 import { folderName, Sidebar } from "./Sidebar.tsx";
+import { describeWork } from "./steps.ts";
 import { TaskBoard } from "./TaskBoard.tsx";
 import { useServerConnection, VIEW_KEY } from "./useServerConnection.ts";
 
@@ -47,6 +49,8 @@ export function App() {
   const [session, setSession] = useState<SessionSnapshot | null>(null);
   /** The start screen shows to choose a folder for a new session. */
   const [picking, setPicking] = useState(false);
+  /** The id of the workspace that gets the project of the folder that the user picks. Undefined for no workspace. */
+  const [target, setTarget] = useState<string>();
   /** The settings page or the dashboard shows. It replaces the chat and the start screen. */
   const [page, setPage] = useState<"settings" | "dashboard" | null>(null);
   /** The usage of the last 30 days. Null while the page waits for the server. */
@@ -58,7 +62,7 @@ export function App() {
   const running = session?.state.running ?? false;
   const showChat = session && !picking && page === null && !loading;
 
-  const { send, socketRef, connected, remoteUrl, listing, projects, statuses, tasks, branchState, subagent } =
+  const { send, connected, remoteUrl, listing, projects, workspaces, statuses, branchBlocks, tasks, branchState, subagent } =
     useServerConnection({ draft, setSession, setLoading, setErrors, setPicking, setCwd, setUsage });
 
   useEffect(() => {
@@ -84,11 +88,11 @@ export function App() {
     if (atBottom) scrollToBottom("instant");
   }, [session, errors, atBottom]);
 
-  function start(path: string, file?: string) {
+  function start(path: string, file?: string, workspace?: string) {
     setErrors([]);
     setPage(null);
     setDrawer(false);
-    send({ type: "start", cwd: path.trim(), file });
+    send({ type: "start", cwd: path.trim(), file, workspace });
   }
 
   /**
@@ -136,7 +140,9 @@ export function App() {
     setDrawer(false);
   }
 
-  function pick() {
+  /** Show the start screen. The project of the folder that the user picks goes into `workspace`. */
+  function pick(workspace?: string) {
+    setTarget(workspace);
     setCwd("");
     setPicking(true);
     setPage(null);
@@ -187,9 +193,12 @@ export function App() {
     if (path.trim()) send({ type: "list_folders", path });
   }
 
+  // The workspace counts only while the start screen shows for the pick. The start screen also shows without a session.
+  const targetWorkspace = picking ? workspaces.find((item) => item.id === target) : undefined;
+
   function onStart(event: FormEvent) {
     event.preventDefault();
-    start(cwd);
+    start(cwd, undefined, targetWorkspace?.id);
   }
 
   // As with the TUI `/fork`, the text and images of the message replace the composer content.
@@ -214,7 +223,7 @@ export function App() {
     : [];
   // One list, so a streamed message keeps its element when it completes.
   const items = useMemo(() => (streaming ? [...messages, streaming] : messages), [messages, streaming]);
-  const turns = useMemo(() => groupTurns(items, streaming), [items, streaming]);
+  const turns = useMemo(() => groupTurns(items, streaming, running), [items, streaming, running]);
   // The messages array changes only on `message_end`, so the map stays the same while streaming.
   const sessionMessages = session?.state.messages;
   const results = useMemo(() => {
@@ -232,12 +241,11 @@ export function App() {
       ?.orchestrators.find(
         (item) => item.file === session.file || tasks[item.file]?.some((task) => task.file === session.file),
       );
-  const taskSession =
-    session && Object.values(tasks).some((list) => list.some((task) => task.file === session.file));
+  const taskSession = session && Object.values(tasks).flat().find((task) => task.file === session.file);
   // The server rejects a fork of an orchestrator or a task session.
   const canFork = session && orchestrator?.file !== session.file && !taskSession;
   const orchestratorTasks = (orchestrator && tasks[orchestrator.file]) || [];
-  const view = (message: AgentMessage, key: number | string, extra?: Pick<MessageViewProps, "part" | "children">) => (
+  const view = (message: AgentMessage, key: number, extra?: Pick<MessageViewProps, "part" | "children">) => (
     <MessageView
       key={key}
       message={message}
@@ -259,18 +267,26 @@ export function App() {
     if (!work) {
       thread.push(...turn.map((message, index) => view(message, start + index)));
     } else if (work.earlier && work.first === 1 && turn[0].role === "custom") {
-      const children = turn.slice(1).map((message, index) => view(message, start + 1 + index));
+      const children = <Steps messages={turn.slice(1)} results={results} running={running} streaming={streaming} />;
       thread.push(view(turn[0], start, { children }));
     } else {
-      const { first, last, tools, duration, thinking, earlier } = work;
+      const { first, last, errors, duration, thinking } = work;
+      // The steps of the group. With thinking, the answer is the last message, and only its thoughts show.
+      const steps = turn.slice(first, thinking ? last + 1 : last);
       thread.push(
         ...turn.slice(0, first).map((message, index) => view(message, start + index)),
-        <WorkGroup key={`work-${start}`} duration={duration} tools={tools}>
-          {turn.slice(first, last).map((message, index) => view(message, start + first + index))}
-          {thinking && view(turn[last], `thinking-${start + last}`, { part: "thinking" })}
+        <WorkGroup key={`work-${start}`} duration={duration} summary={describeWork(steps)} errors={errors}>
+          <Steps
+            messages={steps}
+            results={results}
+            running={running}
+            streaming={streaming}
+            answer={thinking}
+          />
         </WorkGroup>,
         ...turn.slice(last).map((message, index) => {
-          const showText = index === 0 && !earlier;
+          // The thinking of the answer shows in the group, so only its text shows here.
+          const showText = index === 0 && thinking;
           return view(message, start + last + index, showText ? { part: "text" } : undefined);
         }),
       );
@@ -281,25 +297,9 @@ export function App() {
   const showBoard = showChat && orchestrator;
 
   const branch = session && branchState?.file === session.file ? branchState.branch : null;
-  // The texts are the same as the texts of the server.
   const sessionProject = session && projects.find((item) => item.path === session.cwd);
-  let branchBlock: string | null = null;
-  if (session) {
-    if (taskSession) {
-      branchBlock = "A task session cannot switch the branch.";
-    } else if (
-      sessionProject &&
-      [...sessionProject.sessions, ...sessionProject.orchestrators].some((item) => statuses[item.file] === "running")
-    ) {
-      branchBlock = "A session of this project is running. Wait until it ends.";
-    } else if (
-      sessionProject?.orchestrators.some((item) =>
-        (tasks[item.file] ?? []).some((task) => task.status === "running" || task.status === "review"),
-      )
-    ) {
-      branchBlock = "An orchestrator of this project has tasks that are running or in review. Finish or cancel them first.";
-    }
-  }
+  const branchBlock = taskSession ? "A task session cannot switch the branch." : session && (branchBlocks[session.file] ?? null);
+  const closedTask = taskSession?.status === "done" || taskSession?.status === "cancelled" ? taskSession.status : undefined;
 
   return (
     <div className="app">
@@ -307,6 +307,7 @@ export function App() {
         drawer={drawer}
         remoteUrl={remoteUrl}
         projects={projects}
+        workspaces={workspaces}
         tasks={tasks}
         statuses={statuses}
         expanded={expanded}
@@ -346,7 +347,7 @@ export function App() {
               </button>
             )}
             {showChat && orchestrator?.file === session.file && (
-              <button className="icon-button" onClick={() => startOrchestrator(session.cwd)} title="New orchestrator">
+              <button className="icon-button" onClick={() => startOrchestrator(session.cwd)} title="New multi-agent session">
                 <Workflow size={18} />
               </button>
             )}
@@ -377,7 +378,7 @@ export function App() {
             <main className="thread">
               <div className="column">
                 {thread}
-                {running && !streaming?.content.length && <Working />}
+                {running && !streaming?.content.length && !turns.at(-1)?.work && <Working />}
                 {errors.map((error, index) => (
                   <Banner key={index}>{error}</Banner>
                 ))}
@@ -401,12 +402,13 @@ export function App() {
                   </ul>
                 )}
                 <Composer
+                  key={session.file}
                   draft={draft}
                   connected={connected}
                   running={running}
                   sessionFile={session.file}
                   atBottom={atBottom}
-                  socketRef={socketRef}
+                  closedTask={closedTask}
                   send={send}
                   onError={(message) => setErrors((current) => [...current, message])}
                 />
@@ -431,7 +433,11 @@ export function App() {
           <main className="welcome">
             <div className="welcome-inner">
               <h1>{greeting()}</h1>
-              <p className="welcome-sub">Choose a project folder to start a session.</p>
+              <p className="welcome-sub">
+                {targetWorkspace
+                  ? `Choose a project folder to add to ${targetWorkspace.name}.`
+                  : "Choose a project folder to start a session."}
+              </p>
               <form className="folder-card" onSubmit={onStart}>
                 <Folder size={18} />
                 <input

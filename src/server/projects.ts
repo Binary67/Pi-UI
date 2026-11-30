@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import type { Project, TaskSummary } from "../shared/protocol.ts";
+import type { Project, TaskSummary, Workspace } from "../shared/protocol.ts";
 import { listSessions } from "./session-files.ts";
+import { isActive } from "./tasks.ts";
 
 const FILE = join(homedir(), ".pi-ui", "projects.json");
 
@@ -30,6 +31,8 @@ export type Task = Omit<TaskSummary, "activity"> & {
   direct?: boolean;
   /** True while the task update of the last run is not delivered to the orchestrator. */
   pending?: boolean;
+  /** Snapshot of the run whose update is pending; a later run collects its own direct messages. */
+  pendingResult?: { answer?: string; direct?: boolean };
 };
 
 /** An orchestrator session, and its tasks in start order. `id` names its worktrees and branches. */
@@ -38,21 +41,33 @@ export type Orchestrator = { id: string; file: string; tasks: Task[] };
 /**
  * A project folder, its display name, the session files that the UI keeps for it, its orchestrators in start order, and
  * the files with a run that ended unseen. Each orchestrator solves one problem. A project without `name` shows its folder name.
+ * `workspace` is the id of the workspace of the project.
  */
-type StoredProject = { path: string; name?: string; sessions: string[]; unread: string[]; orchestrators: Orchestrator[] };
+type StoredProject = {
+  path: string;
+  name?: string;
+  workspace?: string;
+  sessions: string[];
+  unread: string[];
+  orchestrators: Orchestrator[];
+};
 
-let projects: StoredProject[] = load();
+let projects: StoredProject[] = [];
+let workspaces: Workspace[] = [];
 
-function load(): StoredProject[] {
+export function loadProjects(): void {
   try {
-    const loaded: StoredProject[] = JSON.parse(readFileSync(FILE, "utf8")).projects;
+    const data = JSON.parse(readFileSync(FILE, "utf8"));
+    const loaded: StoredProject[] = data.projects;
     // The Pi processes of the last server run have stopped. A task that was running then waits for review.
     for (const task of loaded.flatMap((project) => project.orchestrators.flatMap((item) => item.tasks))) {
-      if (task.status === "running") Object.assign(task, { status: "review", note: "Interrupted by a server restart.", pending: true });
+      if (task.status === "running") Object.assign(task, { status: "review", note: "Interrupted by a server restart.", pending: true, pendingResult: undefined });
     }
-    return loaded;
+    projects = loaded;
+    // The file has no workspaces until its first save after the first workspace.
+    workspaces = data.workspaces ?? [];
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
     throw error;
   }
 }
@@ -62,7 +77,7 @@ function load(): StoredProject[] {
 function save(): void {
   mkdirSync(dirname(FILE), { recursive: true });
   const temporary = `${FILE}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify({ projects }, null, 2)}\n`);
+  writeFileSync(temporary, `${JSON.stringify({ projects, workspaces }, null, 2)}\n`);
   renameSync(temporary, FILE);
 }
 
@@ -89,6 +104,48 @@ export function renameProject(path: string, name: string): void {
   save();
 }
 
+/**
+ * Put the project in `path` into `workspace`, or out of its workspace when `workspace` is undefined. Returns true when
+ * the project moved.
+ */
+export function moveProject(path: string, workspace: string | undefined): boolean {
+  const project = projects.find((item) => item.path === path);
+  if (!project || project.workspace === workspace) return false;
+  if (workspace !== undefined && !workspaces.some((item) => item.id === workspace)) return false;
+  project.workspace = workspace;
+  save();
+  return true;
+}
+
+/** The workspaces, in creation order. */
+export function listWorkspaces(): Workspace[] {
+  return workspaces;
+}
+
+/** Add a workspace with the trimmed `name`. An empty name adds nothing. */
+export function createWorkspace(name: string): void {
+  const trimmed = name.trim();
+  if (!trimmed) return;
+  workspaces = [...workspaces, { id: randomUUID().slice(0, 8), name: trimmed }];
+  save();
+}
+
+/** Set the name of the workspace `id`. An empty name changes nothing. */
+export function renameWorkspace(id: string, name: string): void {
+  const workspace = workspaces.find((item) => item.id === id);
+  const trimmed = name.trim();
+  if (!workspace || !trimmed) return;
+  workspace.name = trimmed;
+  save();
+}
+
+/** Remove the workspace `id`. Its projects stay, without a workspace. */
+export function removeWorkspace(id: string): void {
+  workspaces = workspaces.filter((item) => item.id !== id);
+  for (const project of projects) if (project.workspace === id) delete project.workspace;
+  save();
+}
+
 export function keepSession(path: string, file: string): void {
   const project = projects.find((item) => item.path === path);
   if (!project || project.sessions.includes(file)) return;
@@ -111,6 +168,15 @@ export function projectPaths(): string[] {
 /** The orchestrators of the project in `path`. */
 export function getOrchestrators(path: string): Orchestrator[] {
   return projects.find((project) => project.path === path)?.orchestrators ?? [];
+}
+
+// Closing tasks keep their files until their processes actually stop, even after removal from the sidebar.
+export const closingTasks = new Map<Task, string>();
+
+export function activeProjectTasks(path: string): Task[] {
+  const active = getOrchestrators(path).flatMap(({ tasks }) => tasks.filter(isActive));
+  for (const [task, project] of closingTasks) if (project === path) active.push(task);
+  return active;
 }
 
 /** The orchestrator in `file`, and its project path. The server changes its tasks in place, then calls `saveTasks`. */
@@ -195,12 +261,13 @@ export function markRead(file: string): boolean {
 /** Projects with their kept sessions, newest session first. Titles come from Pi's session files. */
 export async function listProjects(): Promise<Project[]> {
   return Promise.all(
-    projects.map(async ({ path, name, sessions, unread, orchestrators }) => {
+    projects.map(async ({ path, name, workspace, sessions, unread, orchestrators }) => {
       const listed = await listSessions(orchestrators.map(({ file }) => file));
       const titles = new Map(listed.map((info) => [info.path, info.title]));
       return {
         path,
         name,
+        workspace,
         sessions: (await listSessions(sessions)).map((info) => ({
           file: info.path,
           title: info.title,
@@ -209,7 +276,7 @@ export async function listProjects(): Promise<Project[]> {
         // Newest first. Pi saves the session file of an orchestrator only after its first message.
         orchestrators: orchestrators.toReversed().map(({ file }) => ({
           file,
-          title: titles.get(file) ?? "New orchestrator",
+          title: titles.get(file) ?? "New multi-agent session",
           unread: unread.includes(file),
         })),
       };

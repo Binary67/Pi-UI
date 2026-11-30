@@ -13,8 +13,8 @@ function update(id: number): AgentMessage {
   return { role: "custom", customType: "task_update", content: `Task ${id}`, timestamp: (time += 1000) } as AgentMessage;
 }
 
-function result(): AgentMessage {
-  return { role: "toolResult", toolCallId: "t", content: [], timestamp: (time += 1000) } as unknown as AgentMessage;
+function result(isError = false): AgentMessage {
+  return { role: "toolResult", toolCallId: "t", content: [], isError, timestamp: (time += 1000) } as unknown as AgentMessage;
 }
 
 /** An assistant message. A block is a text, `tool` for a tool call, or `think:` and a thinking text. */
@@ -31,38 +31,61 @@ function assistant(blocks: string[], stopReason = "stop"): AssistantMessage {
 
 test("a plain done turn collapses its steps and keeps the answer below", () => {
   const items = [user("Hi"), assistant(["tool"], "toolUse"), result(), assistant(["Done."])];
-  const [turn] = groupTurns(items, null);
-  assert.deepEqual(turn.work, { first: 1, last: 3, tools: 1, duration: 3500, thinking: false, earlier: false });
+  const [turn] = groupTurns(items, null, false);
+  assert.deepEqual(turn.work, { first: 1, last: 3, errors: 0, duration: 3500, thinking: false, earlier: false });
+});
+
+test("a failed tool call counts as an error", () => {
+  const items = [user("Hi"), assistant(["tool"], "toolUse"), result(true), assistant(["Done."])];
+  assert.equal(groupTurns(items, null, false)[0].work?.errors, 1);
 });
 
 test("a turn with only an answer does not collapse", () => {
-  assert.equal(groupTurns([user("Hi"), assistant(["Hello."])], null)[0].work, undefined);
+  assert.equal(groupTurns([user("Hi"), assistant(["Hello."])], null, false)[0].work, undefined);
 });
 
 test("the thinking of the answer goes into the group", () => {
-  const [turn] = groupTurns([user("Hi"), assistant(["think:Hmm", "Hello."])], null);
-  assert.deepEqual(turn.work, { first: 1, last: 1, tools: 0, duration: 1500, thinking: true, earlier: false });
-  const [blank] = groupTurns([user("Hi"), assistant(["think: ", "Hello."])], null);
+  const [turn] = groupTurns([user("Hi"), assistant(["think:Hmm", "Hello."])], null, false);
+  assert.deepEqual(turn.work, { first: 1, last: 1, errors: 0, duration: 1500, thinking: true, earlier: false });
+  const [blank] = groupTurns([user("Hi"), assistant(["think: ", "Hello."])], null, false);
   assert.equal(blank.work, undefined);
 });
 
 test("a running turn collapses when the streaming message has text and no tool call", () => {
   const streaming = assistant(["think:Hmm", "Par"]);
   const items = [user("Hi"), assistant(["tool"], "toolUse"), result(), streaming];
-  const [turn] = groupTurns(items, streaming);
+  const [turn] = groupTurns(items, streaming, true);
   // The duration is unknown while the answer streams.
-  assert.deepEqual(turn.work, { first: 1, last: 3, tools: 1, duration: undefined, thinking: true, earlier: false });
+  assert.deepEqual(turn.work, { first: 1, last: 3, errors: 0, duration: undefined, thinking: true, earlier: false });
 });
 
-test("a running turn does not collapse when the streaming message has a tool call", () => {
+test("a running turn without an answer collapses all its steps", () => {
   const streaming = assistant(["Let me look.", "tool"]);
-  const items = [user("Hi"), assistant(["tool"], "toolUse"), result(), streaming];
-  assert.equal(groupTurns(items, streaming)[0].work, undefined);
+  const items = [user("Hi"), assistant(["tool"], "toolUse"), result(true), streaming];
+  assert.deepEqual(groupTurns(items, streaming, true)[0].work, {
+    first: 1,
+    last: 4,
+    errors: 1,
+    duration: undefined,
+    thinking: false,
+    earlier: false,
+  });
+  // While a tool runs, no message streams.
+  const waiting = [user("Hi"), assistant(["tool"], "toolUse")];
+  assert.equal(groupTurns(waiting, null, true)[0].work?.last, 2);
 });
 
-test("a streaming message without text does not collapse", () => {
+test("a running turn collapses only when it has a step", () => {
+  const empty = assistant([]);
+  const items = [user("Hi"), assistant(["tool"], "toolUse"), result(), empty];
+  assert.equal(groupTurns(items, empty, true)[0].work?.last, 4);
+  // A streaming message has no blocks at its start.
+  assert.equal(groupTurns([user("Hi"), empty], empty, true)[0].work, undefined);
+});
+
+test("a streaming message with only thinking collapses into a running group", () => {
   const streaming = assistant(["think:Hmm"]);
-  assert.equal(groupTurns([user("Hi"), streaming], streaming)[0].work, undefined);
+  assert.equal(groupTurns([user("Hi"), streaming], streaming, true)[0].work?.last, 2);
 });
 
 test("earlier turns of an exchange collapse fully, and the final turn shows its answer", () => {
@@ -78,33 +101,42 @@ test("earlier turns of an exchange collapse fully, and the final turn shows its 
     result(),
     assistant(["All done."]),
   ];
-  const turns = groupTurns(items, null);
+  const turns = groupTurns(items, null, false);
   assert.deepEqual(
     turns.map((turn) => turn.start),
     [0, 4, 6],
   );
-  assert.deepEqual(turns[0].work, { first: 1, last: 4, tools: 1, duration: 3500, thinking: false, earlier: true });
-  assert.deepEqual(turns[1].work, { first: 1, last: 2, tools: 0, duration: 1500, thinking: false, earlier: true });
-  assert.deepEqual(turns[2].work, { first: 1, last: 3, tools: 1, duration: 3500, thinking: false, earlier: false });
+  assert.deepEqual(turns[0].work, { first: 1, last: 4, errors: 0, duration: 3500, thinking: false, earlier: true });
+  assert.deepEqual(turns[1].work, { first: 1, last: 2, errors: 0, duration: 1500, thinking: false, earlier: true });
+  assert.deepEqual(turns[2].work, { first: 1, last: 3, errors: 0, duration: 3500, thinking: false, earlier: false });
 });
 
 test("an earlier turn without an assistant message does not collapse", () => {
-  const turns = groupTurns([user("Start"), update(1), assistant(["Fine."])], null);
+  const turns = groupTurns([user("Start"), update(1), assistant(["Fine."])], null, false);
   assert.equal(turns[0].work, undefined);
   assert.equal(turns[1].work, undefined);
 });
 
 test("a new user message starts a new exchange", () => {
   const items = [user("One"), assistant(["tool"], "toolUse"), result(), assistant(["First."]), user("Two"), assistant(["Second."])];
-  const turns = groupTurns(items, null);
+  const turns = groupTurns(items, null, false);
   assert.equal(turns[0].work?.earlier, false);
   assert.equal(turns[1].work, undefined);
 });
 
-test("a turn that ends with an error shows uncollapsed", () => {
+test("a turn that stops with no answer collapses its steps before its last message", () => {
   const items = [user("Hi"), assistant(["tool"], "toolUse"), result(), assistant(["Partial."], "error")];
-  assert.equal(groupTurns(items, null)[0].work, undefined);
-  // An earlier turn collapses also when it ends with an error.
-  const earlier = groupTurns([...items, update(1), assistant(["Fine."])], null);
+  assert.deepEqual(groupTurns(items, null, false)[0].work, {
+    first: 1,
+    last: 3,
+    errors: 0,
+    duration: 3500,
+    thinking: false,
+    earlier: false,
+  });
+  // With no step before the last message, the turn does not collapse.
+  assert.equal(groupTurns([user("Hi"), assistant(["tool"], "aborted")], null, false)[0].work, undefined);
+  // An earlier turn collapses fully also when it ends with an error.
+  const earlier = groupTurns([...items, update(1), assistant(["Fine."])], null, false);
   assert.equal(earlier[0].work?.earlier, true);
 });

@@ -2,11 +2,12 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyEvent, type ChatState, emptyChatState } from "../shared/chat-state.ts";
-import type { AgentMessage, JsonAgentSessionEvent, SessionEntry } from "../shared/pi-rpc.ts";
+import type { AgentMessage, JsonAgentSessionEvent, RpcCommand, SessionEntry } from "../shared/pi-rpc.ts";
 import type { ModelRef, SessionKind, StreamingBehavior } from "../shared/protocol.ts";
 import {
   broadcast,
   broadcastProjects,
+  broadcastTasks,
   readInfo,
   refreshStats,
   send,
@@ -15,8 +16,11 @@ import {
   statusMessage,
   tasksMessage,
 } from "./messages.ts";
+import { checkout, identifyCheckout, sessionDir, stoppingDirs, switching, SWITCH_IN_PROGRESS } from "./checkouts.ts";
 import { PiProcess } from "./pi-process.ts";
 import {
+  activeProjectTasks,
+  closingTasks,
   findOrchestrator,
   findTask,
   getOrchestrators,
@@ -26,13 +30,15 @@ import {
   saveTasks,
   type Task,
 } from "./projects.ts";
-import { moveSession } from "./session-files.ts";
+import { moveSession, savedAnswer } from "./session-files.ts";
 import { getChoice } from "./settings.ts";
 import { type Session, sessions, views } from "./state.ts";
 import {
+  allocateTasks,
   type Changes,
   describeTask,
   isActive,
+  lastAnswer,
   outside,
   overlap,
   runningText,
@@ -45,7 +51,6 @@ import {
   changedFiles,
   checkRepo,
   commitAll,
-  diffSince,
   isMerged,
   readBranch,
   removeWorktree,
@@ -64,7 +69,7 @@ const ORCHESTRATOR_ARGS = [
   "--append-system-prompt",
   join(ORCHESTRATOR_DIR, "orchestrator.md"),
   "--tools",
-  "read,grep,find,ls,bash,start_tasks,list_tasks,get_task,message_task,finish_task,cancel_task",
+  "read,grep,find,ls,bash,start_tasks,inspect_tasks,message_task,close_task",
 ];
 const SUBAGENT_ARGS = ["--append-system-prompt", join(ORCHESTRATOR_DIR, "subagent.md")];
 // The worktrees of the tasks, in a folder for each orchestrator: `<orchestrator id>/task-<task id>`.
@@ -92,6 +97,7 @@ export const inFlight = new Set<string>();
 async function launch(cwd: string, file?: string, args: string[] = [], dir = cwd): Promise<Session> {
   // Two Pi processes must not write to the same file.
   if (file) await stopping.get(file);
+  await identifyCheckout(dir);
   let session: Session | undefined;
   const pi = new PiProcess(
     dir,
@@ -100,6 +106,10 @@ async function launch(cwd: string, file?: string, args: string[] = [], dir = cwd
       if (!session) return;
       const previous = session.state;
       session.state = applyEvent(previous, event);
+      if (event.type === "agent_start") {
+        session.runStarts++;
+        session.awaitingRun = false;
+      }
       // The page needs only the events that change the chat.
       if (session.state !== previous) sendToViewers(session.file, { type: "event", file: session.file, event });
       // Pi saves the session file when the first user message ends. From then on, the sidebar can list it. An
@@ -149,7 +159,7 @@ async function launch(cwd: string, file?: string, args: string[] = [], dir = cwd
       const found = findTask(session.file);
       if (found?.task.status === "running") {
         toReview(found.path, found.task, `Pi exited with code ${code}.`, session.state);
-        broadcast(tasksMessage());
+        broadcastTasks();
       }
     },
     (name, params) => runTool(session!.file, name, params),
@@ -178,6 +188,9 @@ async function launch(cwd: string, file?: string, args: string[] = [], dir = cwd
     }
     session = {
       cwd,
+      pendingPrompts: 0,
+      runStarts: 0,
+      awaitingRun: false,
       file: state.data.sessionFile!,
       pi,
       state: { ...emptyChatState, messages: messages.reverse() },
@@ -197,6 +210,21 @@ export function register(session: Session): Session {
   sessions.set(session.file, session);
   broadcast(statusMessage());
   return session;
+}
+
+/** Reserve the checkout before writing to Pi, including the gap between a started response and agent_start. */
+export async function sendPrompt(session: Session, command: Extract<RpcCommand, { type: "prompt" }>): Promise<void> {
+  if (switching.has(checkout(sessionDir(session)))) throw new Error(SWITCH_IN_PROGRESS);
+  const starts = session.runStarts;
+  session.pendingPrompts++;
+  broadcast(statusMessage());
+  try {
+    const { data } = await session.pi.send(command);
+    if (data.disposition === "started" && starts === session.runStarts && !session.state.running) session.awaitingRun = true;
+  } finally {
+    session.pendingPrompts--;
+    broadcast(statusMessage());
+  }
 }
 
 /** Start a spare Pi process of each kind for `cwd`, unless one exists. A spare for another project stops. */
@@ -289,7 +317,7 @@ export function release(file: string): void {
   if (inUse(session)) return;
   session.timer = setTimeout(() => {
     // A prompt that waits for its response has not started its run yet. Then the session stays warm longer.
-    if (inUse(session) || session.pi.busy) return release(file);
+    if (inUse(session) || session.pi.busy || session.awaitingRun) return release(file);
     sessions.delete(file);
     stopping.set(file, session.pi.stop().finally(() => stopping.delete(file)));
     broadcast(statusMessage());
@@ -306,14 +334,21 @@ export async function stopSession(file: string): Promise<void> {
   if (session && sessions.get(file) === session) {
     // Out of the map, the session does not report its exit to the pages.
     clearTimeout(session.timer);
+    stoppingDirs.set(session, sessionDir(session));
     sessions.delete(file);
     broadcast(statusMessage());
-    if (session.state.running) {
-      // A Pi process that has died rejects both commands. The process stops next anyway.
-      await session.pi.send({ type: "clear_queue" }).catch(() => {});
-      await session.pi.send({ type: "abort" }).catch(() => {});
-    }
-    stopping.set(file, session.pi.stop().finally(() => stopping.delete(file)));
+    const stop = async () => {
+      if (session.state.running) {
+        await session.pi.send({ type: "clear_queue" }).catch(() => {});
+        await session.pi.send({ type: "abort" }).catch(() => {});
+      }
+      await session.pi.stop();
+    };
+    stopping.set(file, stop().finally(() => {
+      stopping.delete(file);
+      stoppingDirs.delete(session);
+      broadcast(statusMessage());
+    }));
   }
   await stopping.get(file);
 }
@@ -322,10 +357,11 @@ export async function stopSession(file: string): Promise<void> {
 function followTask(session: Session, event: JsonAgentSessionEvent): void {
   const found = findTask(session.file);
   if (!found) return;
+  if (event.type === "tool_execution_start") return broadcast(tasksMessage());
   const { path, task } = found;
   // A task in review runs again when the user sends a message to its subagent directly.
   if (event.type === "agent_start" && task.status === "review") {
-    Object.assign(task, { status: "running", started: Date.now(), note: undefined });
+    Object.assign(task, { status: "running", started: Date.now(), note: undefined, pending: false, pendingResult: undefined });
     saveTasks();
   }
   if (event.type === "agent_settled" && task.status === "running") {
@@ -334,24 +370,31 @@ function followTask(session: Session, event: JsonAgentSessionEvent): void {
     const note = event.aborted ? "Stopped by the user." : failed ? `The run failed: ${last.errorMessage}` : undefined;
     toReview(path, task, note, session.state);
   }
-  broadcast(tasksMessage());
+  broadcastTasks();
 }
 
 /** Move a running task to review. Then commit its changes if it has a worktree, and send the task update to the orchestrator. */
 function toReview(path: string, task: Task, note: string | undefined, state?: ChatState): void {
   Object.assign(task, { status: "review", note });
-  // The update describes the task as it is now, also when the task changes during the commit.
-  const update = { ...task };
+  task.pendingResult = { answer: state && lastAnswer(state.messages), direct: task.direct };
   task.direct = false;
   task.pending = true;
   saveTasks();
-  report(path, task, update, state).catch((error: unknown) =>
+  report(path, task).catch((error: unknown) =>
     console.error(`Could not send the update of task ${task.id}:`, error),
   );
 }
 
-/** Commit the changes of `task`, so that its branch is complete for the review and the merge. Then send `update`. */
-export async function report(path: string, task: Task, update: Task, state?: ChatState): Promise<void> {
+/** Commit the worktree, then deliver the saved result of this run. */
+export async function report(path: string, task: Task): Promise<void> {
+  if (!task.pendingResult) {
+    const answer = task.file && await savedAnswer(task.file, task.started ?? 0);
+    if (task.status !== "review" || !task.pending || task.pendingResult) return;
+    task.pendingResult = { answer, direct: task.direct };
+    task.direct = false;
+    saveTasks();
+  }
+  const update = { ...task };
   if (task.worktree) {
     const { worktree } = task;
     await checkBranch(worktree)
@@ -365,7 +408,9 @@ export async function report(path: string, task: Task, update: Task, state?: Cha
     update.note = [update.note, `The server could not read the changes: ${errorText(error)}`].filter(Boolean).join(" ");
     return undefined;
   });
-  await notify(path, task, update, updateText(update, changes, state));
+  if (task.status === "review" && task.pendingResult === update.pendingResult) {
+    await notify(path, task, update, updateText(update, changes));
+  }
 }
 
 /** Throws unless the worktree `dir` is on its task branch `branch`. A commit on another branch would not reach the task branch. */
@@ -383,8 +428,8 @@ async function checkBranch({ dir, branch }: { dir: string; branch: string }): Pr
 async function taskChanges(task: Task): Promise<Changes | undefined> {
   if (!task.worktree) return undefined;
   const { dir, base } = task.worktree;
-  const [files, diff] = await Promise.all([changedFiles(dir, base), diffSince(dir, base)]);
-  return { files, outside: task.files.length ? outside(task, files) : [], diff };
+  const files = await changedFiles(dir, base);
+  return { files, outside: task.files.length ? outside(task, files) : [] };
 }
 
 /** Hold the task update `text` for the orchestrator of `task`. It goes out when the orchestrator is idle. */
@@ -408,7 +453,7 @@ async function deliver(file: string): Promise<void> {
   for (const [task, entry] of queue) {
     const { path, update, text } = entry;
     // An update that is out of date must not open the session of the orchestrator.
-    if (task.status !== "review") {
+    if (task.status !== "review" || task.pendingResult !== update.pendingResult) {
       queue.delete(task);
       continue;
     }
@@ -418,20 +463,21 @@ async function deliver(file: string): Promise<void> {
       const session = await open(path, file);
       try {
         // The task can be cancelled or run again while the session opens.
-        if (task.status === "review") {
+        if (task.status === "review" && task.pendingResult === update.pendingResult) {
           const details = { id: update.id, title: update.title, status: update.status, note: update.note };
           // The list of the other running tasks is built now, because the update can be held for a long time.
           const others = findOrchestrator(file)?.orchestrator.tasks.filter((item) => item !== task && item.status === "running");
           const full = [text, runningText(others ?? [])].filter(Boolean).join("\n\n");
-          await session.pi.send({
+          await sendPrompt(session, {
             type: "prompt",
             message: `/pi-ui-task ${JSON.stringify({ text: full, details })}`,
             streamingBehavior: "followUp",
           });
           // The entry stays in the queue until the send worked. A newer update of the task can replace it meanwhile.
-          if (queue.get(task) === entry) {
+          if (queue.get(task) === entry && task.pendingResult === update.pendingResult) {
             queue.delete(task);
             task.pending = false;
+            delete task.pendingResult;
             saveTasks();
           }
           return;
@@ -473,9 +519,9 @@ function startTask(path: string, task: Task): void {
  * folder when the task has no worktree, with the task prompt.
  */
 async function launchTask(path: string, task: Task, signal: AbortSignal): Promise<void> {
-  Object.assign(task, { status: "running", started: Date.now(), note: undefined });
+  Object.assign(task, { status: "running", started: Date.now(), note: undefined, pending: false, pendingResult: undefined });
   saveTasks();
-  broadcast(tasksMessage());
+  broadcastTasks();
   try {
     if (task.worktree && task.setup) await runSetup(task.worktree.dir, task.setup, signal);
     // The task can be cancelled during its setup.
@@ -490,42 +536,39 @@ async function launchTask(path: string, task: Task, signal: AbortSignal): Promis
     // A session records its model, so only a new subagent session gets the choice.
     await applyChoice(session, "subagent");
     if (task.status !== "running") return;
-    await session.pi.send({ type: "prompt", message: taskPrompt(task) });
+    await sendPrompt(session, { type: "prompt", message: taskPrompt(task) });
   } catch (error) {
     // When the Pi process exited, its exit handler already moved the task to review.
     if (task.status === "running") toReview(path, task, `The task could not start: ${errorText(error)}`);
   }
-  broadcast(tasksMessage());
+  broadcastTasks();
 }
 
 /** Stop the subagent of `task`. Then delete its worktree and branch, if it has them. The session moves to the project folder. */
 export async function closeTask(path: string, task: Task): Promise<void> {
-  // The worktree stays until the setup and the subagent have ended. A running setup command stops now.
-  aborts.get(task)?.abort();
-  await launches.get(task);
-  if (task.file) await stopSession(task.file);
-  if (task.worktree) {
-    await removeWorktree(path, task.worktree.dir, task.worktree.branch);
-    if (task.file) await moveSession(task.file, path);
-  }
-}
-
-/** Run `closeTask`. When it fails, the task goes back to review, so that `cancel_task` can try the cleanup again. */
-async function closeOrBack(path: string, task: Task): Promise<void> {
+  closingTasks.set(task, path);
   try {
-    await closeTask(path, task);
-  } catch (error) {
-    Object.assign(task, { status: "review", note: `The cleanup failed: ${errorText(error)}. Run cancel_task to try again.` });
-    throw error;
+    aborts.get(task)?.abort();
+    await launches.get(task);
+    if (task.file) await stopSession(task.file);
+    if (task.worktree) {
+      await removeWorktree(path, task.worktree.dir, task.worktree.branch);
+      if (task.file) await moveSession(task.file, path);
+    }
+    task.pending = false;
+    delete task.pendingResult;
+  } finally {
+    closingTasks.delete(task);
   }
 }
 
 type TaskSpec = Pick<Task, "title" | "prompt"> & { worktree: boolean; files?: string[] };
 /** The parameters of the task tools. Pi checks them against the schemas of the extension, so each tool gets its own. */
+type Batch = { contract?: string; setup?: string; tasks: TaskSpec[] };
 type ToolCall =
-  | { name: "start_tasks"; params: { contract?: string; setup?: string; tasks: TaskSpec[] } }
-  | { name: "list_tasks"; params: Record<string, never> }
-  | { name: "get_task" | "finish_task" | "cancel_task"; params: { id: number } }
+  | { name: "start_tasks"; params: Batch }
+  | { name: "inspect_tasks"; params: { id?: number } }
+  | { name: "close_task"; params: { id: number; outcome: "finish" | "cancel" } }
   | { name: "message_task"; params: { id: number; text: string; mode: StreamingBehavior } };
 
 /** Run the task tool `name` for the orchestrator in `file`. Returns the text for the model. */
@@ -535,65 +578,75 @@ async function runTool(file: string, name: string, params: unknown): Promise<str
   try {
     return await taskTool(found.path, found.orchestrator, { name, params } as ToolCall);
   } finally {
-    saveTasks();
-    broadcast(tasksMessage());
+    if (name !== "inspect_tasks") {
+      saveTasks();
+      broadcastTasks();
+    }
   }
 }
 
-async function taskTool(path: string, orchestrator: Orchestrator, { name, params }: ToolCall): Promise<string> {
+async function startBatch(path: string, orchestrator: Orchestrator, params: Batch): Promise<string> {
+  const { tasks } = orchestrator;
+  if (!findOrchestrator(orchestrator.file)) throw new Error("The orchestrator was removed.");
+  if (params.tasks.some((spec) => spec.worktree)) await checkRepo(path);
+  const owners = activeProjectTasks(path);
+  const conflict = overlap(params.tasks.map(({ title, files = [] }) => ({ title, files })), owners);
+  if (conflict) throw new Error(`The owned files overlap: ${conflict}. A file can belong to only one active task.`);
+  // Phase 1 makes all worktrees. When one fails, none of the tasks starts.
+  const first = Math.max(0, ...tasks.map((task) => task.id)) + 1;
+  const made: Task[] = [];
+  const undo = () =>
+    Promise.all(made.flatMap(({ worktree }) => (worktree ? [removeWorktree(path, worktree.dir, worktree.branch).catch(() => {})] : [])));
+  for (const [index, spec] of params.tasks.entries()) {
+    const id = first + index;
+    const { title, prompt, files = [] } = spec;
+    const { contract } = params;
+    const task: Task = { id, title, status: "running", prompt, files, additions: [] };
+    if (contract) task.contract = contract;
+    try {
+      if (spec.worktree) {
+        const dir = join(WORKTREES_DIR, orchestrator.id, `task-${id}`);
+        const branch = `pi-ui/${orchestrator.id}/task-${id}`;
+        task.worktree = { dir, branch, base: await addWorktree(path, dir, branch) };
+        task.setup = params.setup;
+      }
+      made.push(task);
+    } catch (error) {
+      await undo();
+      throw new Error(`The task "${spec.title}" could not start: ${errorText(error)}`);
+    }
+  }
+  // The orchestrator can be removed while the worktrees are made. Then nobody owns them.
+  if (findOrchestrator(orchestrator.file)?.orchestrator !== orchestrator) {
+    await undo();
+    throw new Error("The orchestrator was removed.");
+  }
+  // Phase 2 starts the tasks.
+  tasks.push(...made);
+  for (const task of made) startTask(path, task);
+  return `Started: ${made.map((task) => `${task.id}. ${task.title}`).join(", ")}. An update arrives when the run of each task ends.`;
+}
+
+export async function taskTool(path: string, orchestrator: Orchestrator, { name, params }: ToolCall): Promise<string> {
   const { tasks } = orchestrator;
   if (name === "start_tasks") {
-    if (params.tasks.some((spec) => spec.worktree)) await checkRepo(path);
-    const conflict = overlap([...tasks.filter(isActive), ...params.tasks.map(({ title, files = [] }) => ({ title, files }))]);
-    if (conflict) throw new Error(`The owned files overlap: ${conflict}. A file can belong to only one active task.`);
-    // Phase 1 makes all worktrees. When one fails, none of the tasks starts.
-    const first = Math.max(0, ...tasks.map((task) => task.id)) + 1;
-    const made: Task[] = [];
-    const undo = () =>
-      Promise.all(made.flatMap(({ worktree }) => (worktree ? [removeWorktree(path, worktree.dir, worktree.branch).catch(() => {})] : [])));
-    for (const [index, spec] of params.tasks.entries()) {
-      const id = first + index;
-      const { title, prompt, files = [] } = spec;
-      const { contract } = params;
-      const task: Task = { id, title, status: "running", prompt, files, additions: [] };
-      if (contract) task.contract = contract;
-      try {
-        if (spec.worktree) {
-          const dir = join(WORKTREES_DIR, orchestrator.id, `task-${id}`);
-          const branch = `pi-ui/${orchestrator.id}/task-${id}`;
-          task.worktree = { dir, branch, base: await addWorktree(path, dir, branch) };
-          task.setup = params.setup;
-        }
-        made.push(task);
-      } catch (error) {
-        await undo();
-        throw new Error(`The task "${spec.title}" could not start: ${errorText(error)}`);
-      }
-    }
-    // The orchestrator can be removed while the worktrees are made. Then nobody owns them.
-    if (findOrchestrator(orchestrator.file)?.orchestrator !== orchestrator) {
-      await undo();
-      throw new Error("The orchestrator was removed.");
-    }
-    // Phase 2 starts the tasks.
-    tasks.push(...made);
-    for (const task of made) startTask(path, task);
-    return `Started: ${made.map((task) => `${task.id}. ${task.title}`).join(", ")}. An update arrives when the run of each task ends.`;
+    if (switching.has(checkout(path))) throw new Error(SWITCH_IN_PROGRESS);
+    return allocateTasks(path, () => startBatch(path, orchestrator, params));
   }
-  if (name === "list_tasks") {
+  if (name === "inspect_tasks" && params.id === undefined) {
     const lines = tasks.map((task) => {
       const session = task.file ? sessions.get(task.file) : undefined;
       return taskLine(task, session?.state, session?.info.stats.cost);
     });
     return lines.join("\n") || "No tasks.";
   }
-  if (name !== "get_task" && name !== "message_task" && name !== "finish_task" && name !== "cancel_task") {
+  if (name !== "inspect_tasks" && name !== "message_task" && name !== "close_task") {
     throw new Error(`Unknown task tool: ${name}`);
   }
   const task = tasks.find((item) => item.id === params.id);
   if (!task) throw new Error(`Task ${params.id} does not exist.`);
   switch (name) {
-    case "get_task": {
+    case "inspect_tasks": {
       const changes = isActive(task) ? await taskChanges(task) : undefined;
       if (!task.file) return describeTask(task, undefined, undefined, changes);
       // A session that is not live opens, so that the view has its messages.
@@ -611,31 +664,38 @@ async function taskTool(path: string, orchestrator: Orchestrator, { name, params
         return `Task ${task.id} starts again, with the added instructions.`;
       }
       const session = await open(path, task.file);
-      await session.pi.send({ type: "prompt", message: params.text, streamingBehavior: params.mode });
+      await sendPrompt(session, { type: "prompt", message: params.text, streamingBehavior: params.mode });
       return `Sent to task ${task.id}.`;
     }
-    case "finish_task": {
-      if (task.status !== "review") throw new Error(`Task ${task.id} is ${task.status}. Only a task in review can finish.`);
-      if (task.worktree) {
-        const { dir, branch } = task.worktree;
-        await checkBranch(task.worktree);
-        // Changes after the last commit, such as from a server restart, need a review and a merge too.
-        if (await commitAll(dir, task.title)) {
-          throw new Error(`Task ${task.id} had uncommitted changes. They are now on ${branch}. Review and merge them first.`);
+    case "close_task": {
+      if (params.outcome === "finish") {
+        if (task.status !== "review") throw new Error(`Task ${task.id} is ${task.status}. Only a task in review can finish.`);
+        if (task.worktree) {
+          const { dir, branch } = task.worktree;
+          await checkBranch(task.worktree);
+          // Changes after the last commit, such as from a server restart, need a review and a merge too.
+          if (await commitAll(dir, task.title)) {
+            throw new Error(`Task ${task.id} had uncommitted changes. They are now on ${branch}. Review and merge them first.`);
+          }
+          if (!(await isMerged(path, branch))) {
+            throw new Error(`${branch} is not merged. Merge it into the current branch of the project first.`);
+          }
         }
-        if (!(await isMerged(path, branch))) {
-          throw new Error(`${branch} is not merged. Merge it into the current branch of the project first.`);
-        }
+        Object.assign(task, { status: "done", note: undefined });
+      } else if (params.outcome === "cancel") {
+        if (!isActive(task)) throw new Error(`Task ${task.id} is already ${task.status}.`);
+        task.status = "cancelled";
+      } else {
+        throw new Error('Choose a close_task outcome: "finish" or "cancel".');
       }
-      Object.assign(task, { status: "done", note: undefined });
-      await closeOrBack(path, task);
-      return task.worktree ? `Task ${task.id} is done. Its worktree and branch are deleted.` : `Task ${task.id} is done.`;
-    }
-    case "cancel_task": {
-      if (!isActive(task)) throw new Error(`Task ${task.id} is already ${task.status}.`);
-      task.status = "cancelled";
-      await closeOrBack(path, task);
-      return task.worktree ? `Task ${task.id} is cancelled. Its worktree and branch are deleted.` : `Task ${task.id} is cancelled.`;
+      try {
+        await closeTask(path, task);
+      } catch (error) {
+        task.status = "review";
+        task.note = `The cleanup failed: ${errorText(error)}. Use close_task with outcome "cancel" to retry cleanup with user approval.`;
+        throw error;
+      }
+      return `Task ${task.id} is ${task.status}.${task.worktree ? " Its worktree and branch are deleted." : ""}`;
     }
   }
 }
