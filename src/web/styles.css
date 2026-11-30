@@ -363,7 +363,7 @@ textarea::placeholder {
 }
 
 /* The list opens below the row and ends at its right edge, so it stays inside the sidebar. */
-.move-menu {
+.project-row .move-menu {
   position: static;
 }
 
