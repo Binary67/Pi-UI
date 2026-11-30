@@ -1394,6 +1394,11 @@ textarea::placeholder {
   -webkit-line-clamp: 2;
 }
 
+/* The notes use a smaller gap than the answer, so a bold title stays near its text. */
+.work-notes .markdown > :not(:last-child) {
+  margin-bottom: 4px;
+}
+
 /* The tool calls of a step in one line, such as "Read app.ts +2 · Ran npm test". The line has the height of a note line. */
 .work-tools {
   display: flex;
