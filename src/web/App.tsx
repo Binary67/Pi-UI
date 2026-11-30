@@ -62,7 +62,7 @@ export function App() {
   const running = session?.state.running ?? false;
   const showChat = session && !picking && page === null && !loading;
 
-  const { send, connected, remoteUrl, listing, projects, workspaces, statuses, branchBlocks, tasks, branchState, subagent } =
+  const { send, connected, remoteUrl, listing, projects, workspaces, statuses, branchBlocks, tasks, branchState, subagent, favourites } =
     useServerConnection({ draft, setSession, setLoading, setErrors, setPicking, setCwd, setUsage });
 
   useEffect(() => {
@@ -368,7 +368,7 @@ export function App() {
         )}
 
         {page === "settings" ? (
-          <Settings subagent={subagent} send={send} onBack={session ? () => setPage(null) : undefined} />
+          <Settings subagent={subagent} favourites={favourites} send={send} onBack={session ? () => setPage(null) : undefined} />
         ) : page === "dashboard" ? (
           <Dashboard days={usage} onBack={session ? () => setPage(null) : undefined} />
         ) : loading ? (
@@ -418,6 +418,8 @@ export function App() {
                   onSetModel={(model) =>
                     send({ type: "set_model", file: session.file, provider: model.provider, modelId: model.id })
                   }
+                  favourites={favourites}
+                  onFavourite={(key, favourite) => send({ type: "set_favourite", key, favourite })}
                   onSetThinkingLevel={(level) => send({ type: "set_thinking_level", file: session.file, level })}
                   branch={branch}
                   branchBlock={branchBlock}

@@ -6,6 +6,7 @@ import { projectsMessage, send, statusMessage, tasksMessage } from "./messages.t
 import { allTasks, getOrchestrators, loadProjects, projectPaths } from "./projects.ts";
 import { refreshCheckouts } from "./checkouts.ts";
 import { aborts, release, report, WORKTREES_DIR } from "./sessions.ts";
+import { getFavourites } from "./settings.ts";
 import { clients, views } from "./state.ts";
 import { isActive } from "./tasks.ts";
 import { removeLeftovers } from "./worktrees.ts";
@@ -88,6 +89,7 @@ server.on("connection", (socket) => {
   send(socket, { type: "remote", url: REMOTE_URL });
   send(socket, statusMessage());
   send(socket, tasksMessage());
+  send(socket, { type: "favourites", keys: getFavourites() });
   void projectsMessage().then((message) => send(socket, message));
 
   socket.on("message", async (data) => {

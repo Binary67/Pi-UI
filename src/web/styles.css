@@ -2011,6 +2011,58 @@ textarea::placeholder {
   width: 18px;
 }
 
+/* A long label gets shorter, so the detail and the star stay in the row. */
+.menu-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.menu-detail {
+  flex: none;
+  margin-left: 2px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.menu-item.active .menu-detail {
+  color: rgb(255 255 255 / 0.7);
+}
+
+/* The star sits at the right end of the row. A favourite always shows it. The other rows show it when highlighted. */
+.menu-star {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin: 0 -8px 0 auto;
+  color: var(--text-3);
+  border-radius: 5px;
+  opacity: 0;
+}
+
+.menu-star.on,
+.menu-item.active .menu-star {
+  opacity: 1;
+}
+
+.menu-star.on {
+  color: var(--warm);
+}
+
+.menu-star.on svg {
+  fill: currentColor;
+}
+
+.menu-item.active .menu-star {
+  color: inherit;
+}
+
+.menu-star:hover {
+  background: rgb(255 255 255 / 0.2);
+}
+
 /* The group headings and the empty text line up with the item labels, after the check column. */
 .menu-group {
   padding: 8px 12px 4px 26px;
@@ -2452,6 +2504,11 @@ textarea::placeholder {
   }
 
   .row-action {
+    opacity: 1;
+  }
+
+  .menu-star {
+    width: 32px;
     opacity: 1;
   }
 

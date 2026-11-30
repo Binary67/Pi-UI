@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { ClientMessage, ModelChoice, ModelRef, ThinkingLevel } from "../shared/protocol.ts";
 import { Menu } from "./Menu.tsx";
 import { MICROPHONE_KEY, type Microphone, savedMicrophone } from "./MicButton.tsx";
-import { levelName, modelKey } from "./SessionFooter.tsx";
+import { levelName, modelItems, modelKey } from "./SessionFooter.tsx";
 
 const LEVELS: ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh"];
 
@@ -81,14 +81,19 @@ function MicrophoneMenu() {
  * The model and thinking level of new subagents. The server keeps them. Pi-UI knows the models only after the server
  * has started a Pi process, so the model list can be empty. Then the menu lists only the saved choice.
  */
-function SubagentMenus({ choice, models, send }: { choice: ModelChoice; models: ModelRef[]; send: (message: ClientMessage) => void }) {
+function SubagentMenus({
+  choice,
+  models,
+  favourites,
+  send,
+}: {
+  choice: ModelChoice;
+  models: ModelRef[];
+  favourites: string[];
+  send: (message: ClientMessage) => void;
+}) {
   const { model, thinkingLevel } = choice;
   const listed = models.length ? models : model ? [model] : [];
-  // The menu needs the models of each provider next to each other.
-  const providers = [...new Set(listed.map((item) => item.provider))];
-  const items = providers.flatMap((provider) =>
-    listed.filter((item) => item.provider === provider).map((item) => ({ key: modelKey(item), label: item.id, group: provider })),
-  );
   return (
     <>
       <div className="settings-row">
@@ -97,10 +102,11 @@ function SubagentMenus({ choice, models, send }: { choice: ModelChoice; models: 
           icon={<Cpu size={14} />}
           label={model?.id ?? "Pi default"}
           title="Subagent model"
-          items={items}
+          items={modelItems(listed, favourites)}
           selected={model ? modelKey(model) : ""}
           disabled={false}
           searchPlaceholder="Search models"
+          onFavourite={(key, favourite) => send({ type: "set_favourite", key, favourite })}
           onSelect={(key) => {
             const chosen = listed.find((item) => modelKey(item) === key)!;
             send({ type: "set_subagent_model", provider: chosen.provider, modelId: chosen.id });
@@ -130,10 +136,13 @@ function SubagentMenus({ choice, models, send }: { choice: ModelChoice; models: 
  */
 export function Settings({
   subagent,
+  favourites,
   send,
   onBack,
 }: {
   subagent: { choice: ModelChoice; models: ModelRef[] } | null;
+  /** The keys of the favourite models, `provider/id`. */
+  favourites: string[];
   send: (message: ClientMessage) => void;
   onBack?: () => void;
 }) {
@@ -151,7 +160,7 @@ export function Settings({
         </section>
         <section className="settings-section">
           <h2>Subagents</h2>
-          <SubagentMenus choice={subagent?.choice ?? {}} models={subagent?.models ?? []} send={send} />
+          <SubagentMenus choice={subagent?.choice ?? {}} models={subagent?.models ?? []} favourites={favourites} send={send} />
         </section>
         {onBack && (
           <button className="link" onClick={onBack}>

@@ -14,6 +14,7 @@ test("a valid message passes", () => {
     { type: "get_subagent" },
     { type: "set_subagent_model", provider: "openai", modelId: "gpt-5" },
     { type: "set_subagent_thinking_level", level: "low" },
+    { type: "set_favourite", key: "openai/gpt-5", favourite: true },
     {
       type: "prompt",
       id: "submission",

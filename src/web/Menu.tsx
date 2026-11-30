@@ -1,7 +1,15 @@
-import { Check, ChevronDown, Search } from "lucide-react";
+import { Check, ChevronDown, Search, Star } from "lucide-react";
 import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 
-export type MenuItem = { key: string; label: string; group?: string };
+export type MenuItem = {
+  key: string;
+  label: string;
+  group?: string;
+  /** Dim text after the label. */
+  detail?: string;
+  /** True when the star of the item is on. */
+  favourite?: boolean;
+};
 
 type MenuProps = {
   /** An extra class of the menu, for its styles. */
@@ -24,6 +32,8 @@ type MenuProps = {
    * `label` gives the text of the item from the trimmed search text.
    */
   create?: { label: (name: string) => string; onCreate: (name: string) => void };
+  /** When set, each item has a star that adds it to the favourites or removes it. The menu stays open. */
+  onFavourite?: (key: string, favourite: boolean) => void;
   onSelect: (key: string) => void;
 };
 
@@ -39,6 +49,7 @@ export function Menu({
   searchPlaceholder,
   onOpen,
   create,
+  onFavourite,
   onSelect,
 }: MenuProps) {
   const id = useId();
@@ -53,10 +64,10 @@ export function Menu({
   // A run that starts closes the menu.
   if (open && disabled) setOpen(false);
 
-  // Each word of the query must occur in the group or the label.
+  // Each word of the query must occur in the group, the detail, or the label.
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
   const matches = items.filter((item) =>
-    terms.every((term) => `${item.group ?? ""} ${item.label}`.toLowerCase().includes(term)),
+    terms.every((term) => `${item.group ?? ""} ${item.detail ?? ""} ${item.label}`.toLowerCase().includes(term)),
   );
   const name = query.trim();
   const showCreate = Boolean(create && name && !items.some((item) => item.key === name));
@@ -185,7 +196,24 @@ export function Menu({
                   onClick={() => choose(item.key, false)}
                 >
                   <span className="menu-check">{item.key === selected && <Check size={14} />}</span>
-                  {item.label}
+                  <span className="menu-label">{item.label}</span>
+                  {item.detail && <span className="menu-detail">{item.detail}</span>}
+                  {onFavourite && (
+                    <button
+                      className={item.favourite ? "menu-star on" : "menu-star"}
+                      title={item.favourite ? "Remove from favourites" : "Add to favourites"}
+                      aria-pressed={Boolean(item.favourite)}
+                      tabIndex={-1}
+                      // The focus stays in the search field.
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onFavourite(item.key, !item.favourite);
+                      }}
+                    >
+                      <Star size={13} />
+                    </button>
+                  )}
                 </div>
               </Fragment>
             ))}

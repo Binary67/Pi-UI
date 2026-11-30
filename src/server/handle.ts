@@ -53,7 +53,7 @@ import {
   takeSpare,
   WORKTREES_DIR,
 } from "./sessions.ts";
-import { getChoice, saveChoice } from "./settings.ts";
+import { getChoice, getFavourites, saveChoice, saveFavourites } from "./settings.ts";
 import { clients, type Session, sessions, views } from "./state.ts";
 import { isActive } from "./tasks.ts";
 import { transcribe } from "./transcribe.ts";
@@ -193,6 +193,12 @@ export async function handle(socket: WebSocket, message: ClientMessage): Promise
       else choice.thinkingLevel = message.level;
       saveChoice("subagent", choice);
       return broadcast({ type: "subagent", choice, models: knownModels() });
+    }
+    case "set_favourite": {
+      const keys = getFavourites().filter((key) => key !== message.key);
+      if (message.favourite) keys.push(message.key);
+      saveFavourites(keys);
+      return broadcast({ type: "favourites", keys });
     }
     case "start":
     case "orchestrator": {

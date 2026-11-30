@@ -67,6 +67,8 @@ export type ClientMessage =
   | { type: "get_subagent" }
   | { type: "set_subagent_model"; provider: string; modelId: string }
   | { type: "set_subagent_thinking_level"; level: ThinkingLevel }
+  /** Add the model with `key`, `provider/id`, to the favourite models, or remove it. */
+  | { type: "set_favourite"; key: string; favourite: boolean }
   /** Copy the session in `file` up to its user message with `timestamp` into a new session, then show it. */
   | { type: "fork"; file: string; timestamp: number }
   /** Read the branch of the session in `file` again. The answer is a `branch` message. */
@@ -170,6 +172,8 @@ export type ServerMessage =
   | { type: "info"; file: string; info: SessionInfo }
   /** The subagent choice, and the last model list that the server read. The list is empty before the first session. */
   | { type: "subagent"; choice: ModelChoice; models: ModelRef[] }
+  /** The keys of the favourite models, `provider/id`. The model menus list them first. */
+  | { type: "favourites"; keys: string[] }
   /** The branch of the session in `file`. Null when its folder is not in a git repository. */
   | { type: "branch"; file: string; branch: BranchInfo | null }
   /** The text of the queued messages that an abort removed, for the composer of the session in `file`. */

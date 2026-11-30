@@ -1,6 +1,6 @@
 import { Brain, Cpu, GitBranch } from "lucide-react";
 import type { BranchInfo, ModelRef, SessionInfo, ThinkingLevel } from "../shared/protocol.ts";
-import { Menu } from "./Menu.tsx";
+import { Menu, type MenuItem } from "./Menu.tsx";
 
 /** Context use above these percentages shows as a warning or a danger, as in the TUI footer. */
 const WARN_PERCENT = 70;
@@ -25,6 +25,22 @@ export function levelName(level: ThinkingLevel): string {
 
 export function modelKey(model: ModelRef): string {
   return `${model.provider}/${model.id}`;
+}
+
+/** The menu items of `models`. The favourites come first. Then the models of each provider are next to each other. */
+export function modelItems(models: ModelRef[], favourites: string[]): MenuItem[] {
+  const isFavourite = (item: ModelRef) => favourites.includes(modelKey(item));
+  const providers = [...new Set(models.map((item) => item.provider))];
+  return [
+    ...models
+      .filter(isFavourite)
+      .map((item) => ({ key: modelKey(item), label: item.id, detail: item.provider, group: "Favourites", favourite: true })),
+    ...providers.flatMap((provider) =>
+      models
+        .filter((item) => item.provider === provider && !isFavourite(item))
+        .map((item) => ({ key: modelKey(item), label: item.id, group: provider })),
+    ),
+  ];
 }
 
 /** A circle that fills to `percent`. */
@@ -102,6 +118,9 @@ type SessionFooterProps = {
   /** True while a run is in progress. The model and thinking pickers do not change then. */
   disabled: boolean;
   onSetModel: (model: ModelRef) => void;
+  /** The keys of the favourite models, `provider/id`. */
+  favourites: string[];
+  onFavourite: (key: string, favourite: boolean) => void;
   onSetThinkingLevel: (level: ThinkingLevel) => void;
   /** The git branch of the session. Null when it is not known yet, or when the folder is not in a git repository. */
   branch: BranchInfo | null;
@@ -117,6 +136,8 @@ export function SessionFooter({
   info,
   disabled,
   onSetModel,
+  favourites,
+  onFavourite,
   onSetThinkingLevel,
   branch,
   branchBlock,
@@ -124,23 +145,17 @@ export function SessionFooter({
   onSwitchBranch,
 }: SessionFooterProps) {
   const { model, models } = info;
-  // The menu needs the models of each provider next to each other.
-  const providers = [...new Set(models.map((item) => item.provider))];
-  const modelItems = providers.flatMap((provider) =>
-    models
-      .filter((item) => item.provider === provider)
-      .map((item) => ({ key: modelKey(item), label: item.id, group: provider })),
-  );
   return (
     <div className="session-footer">
       <Menu
         icon={<Cpu size={14} />}
         label={model?.id ?? "No model"}
         title="Model"
-        items={modelItems}
+        items={modelItems(models, favourites)}
         selected={model ? modelKey(model) : ""}
         disabled={disabled}
         searchPlaceholder="Search models"
+        onFavourite={onFavourite}
         onSelect={(key) => onSetModel(models.find((item) => modelKey(item) === key)!)}
       />
       {info.thinkingLevels.length > 1 && (

@@ -55,6 +55,8 @@ export function useServerConnection({ draft, setSession, setLoading, setErrors, 
   const [branchState, setBranchState] = useState<{ file: string; branch: BranchInfo | null } | null>(null);
   /** The last `subagent` message: the subagent choice and the model list. */
   const [subagent, setSubagent] = useState<{ choice: ModelChoice; models: ModelRef[] } | null>(null);
+  /** The keys of the favourite models, `provider/id`. */
+  const [favourites, setFavourites] = useState<string[]>([]);
 
   useEffect(() => {
     let socket: WebSocket;
@@ -168,6 +170,9 @@ export function useServerConnection({ draft, setSession, setLoading, setErrors, 
           case "subagent":
             setSubagent({ choice: data.choice, models: data.models });
             break;
+          case "favourites":
+            setFavourites(data.keys);
+            break;
           case "branch":
             setBranchState({ file: data.file, branch: data.branch });
             break;
@@ -262,5 +267,5 @@ export function useServerConnection({ draft, setSession, setLoading, setErrors, 
     }
   }
 
-  return { send, connected, remoteUrl, listing, projects, workspaces, statuses, branchBlocks, tasks, branchState, subagent };
+  return { send, connected, remoteUrl, listing, projects, workspaces, statuses, branchBlocks, tasks, branchState, subagent, favourites };
 }
