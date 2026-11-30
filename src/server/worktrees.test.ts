@@ -6,12 +6,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
+import type { Orchestrator } from "./projects.ts";
+import { taskTool } from "./sessions.ts";
 import {
   addWorktree,
   changedFiles,
   checkRepo,
   commitAll,
-  diffSince,
   isMerged,
   readBranch,
   removeLeftovers,
@@ -80,17 +81,25 @@ test("a task branch goes from a new worktree to a merge, then the worktree and t
   await writeFile(join(worktree, "b.txt"), "new\n");
   // Ignored files, such as the dependencies of the setup, are not changes.
   assert.deepEqual((await changedFiles(worktree, base)).sort(), ["a.txt", "b.txt"]);
-  assert.match(await diffSince(worktree, base), /\+changed/);
 
   assert.equal(await commitAll(worktree, "Task 1"), true);
   assert.equal(await commitAll(worktree, "Task 1"), false);
   assert.deepEqual((await changedFiles(worktree, base)).sort(), ["a.txt", "b.txt"]);
   assert.equal(await isMerged(repo, branch), false);
+  const board: Orchestrator = { id: "x", file: "board", tasks: [{
+    id: 1, title: "Task 1", prompt: "Edit a.txt", files: ["a.txt"], additions: [], status: "review",
+    worktree: { dir: worktree, branch, base },
+  }] };
+  const detail = await taskTool(repo, board, { name: "inspect_tasks", params: { id: 1 } });
+  assert.match(detail, /Changed files outside the owned files: b.txt/);
+  assert.doesNotMatch(detail, /diff --git|\+changed/);
+  const finish = () => taskTool(repo, board, { name: "close_task", params: { id: 1, outcome: "finish" } });
+  await assert.rejects(finish(), /is not merged/);
+  assert.equal(board.tasks[0].status, "review");
 
   git(repo, "merge", "-q", "--no-ff", "--no-edit", branch);
   assert.equal(await isMerged(repo, branch), true);
-
-  await removeWorktree(repo, worktree, branch);
+  assert.equal(await finish(), "Task 1 is done. Its worktree and branch are deleted.");
   assert.equal(existsSync(worktree), false);
   assert.equal(git(repo, "branch", "--list", branch), "");
   assert.doesNotMatch(git(repo, "worktree", "list"), /task-1/);

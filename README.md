@@ -93,21 +93,24 @@ removed in the same way.
 5. A task with a worktree gets a new git worktree in `~/.pi-ui/worktrees/<orchestrator id>/task-<task id>` and a new
    branch from the last commit. The server runs the setup command of the plan in the worktree, such as `npm ci`, and
    then starts the subagent there. When a run ends, the server commits the changes on the task branch. The task goes
-   to review. The orchestrator reviews the branch, and sends corrections or merges it with `git`. After the merge, it
-   accepts the task with `finish_task`. The server then stops the subagent and deletes the worktree and the branch.
-   It also deletes them when the orchestrator cancels a task, when you remove the multi-agent session, or when you
-   remove the project. If the cleanup of a task fails, the task goes back to review, and `cancel_task` tries the cleanup
-   again.
+   to review. The orchestrator reads `git diff <base>..<branch>` from the project folder, then sends corrections or
+   merges the branch. After the merge, it calls `close_task` with outcome `finish`. The server stops the subagent
+   and deletes the worktree and branch. With your approval, the orchestrator can use outcome `cancel` to discard an
+   unmerged task. Removing the multi-agent session or project also deletes its task worktrees and branches. If cleanup
+   fails, the task returns to review. The orchestrator can retry cleanup with outcome `cancel` after your approval.
 6. A task without a worktree starts the subagent in the project folder. The server makes no commit and reads no diff.
    When a run ends, the task goes to review, and the orchestrator gets the answer of the subagent. The orchestrator
-   closes the task with `finish_task`. The changes stay uncommitted in the project folder. The orchestrator reviews
-   them with `git status` and `git diff`, and commits them only when the approved plan says so.
+   uses `close_task` with outcome `finish`. The changes stay uncommitted in the project folder. The orchestrator
+   reviews them with `git status` and `git diff`, and commits them only when the approved plan says so.
 7. Each task update has the full last answer of the subagent and the tasks that still run. For a task with a worktree,
    it also has the branch and the changed files, with the changed files outside the owned files. The server holds the
    updates while the orchestrator runs, and sends them one at a time when it is idle. It drops an update when its task
-   has left review in the meantime, for example after `cancel_task`. The orchestrator waits for the tasks that still
+   has left review in the meantime, for example after cancellation. The orchestrator waits for the tasks that still
    run when it needs their results. It does not poll. After a server restart, the orchestrator gets the task updates
-   that it did not get before. `finish_task` refuses a worktree that is not on its task branch.
+   that it did not get before. `close_task` with outcome `finish` refuses a worktree that is not on its task branch.
+8. For a status check, `inspect_tasks` gives one line per task. With a task id, it shows that task's details and its
+   subagent's latest text. For an active worktree it lists the branch, base commit, and changed file names, not the diff.
+   Inspection does not ask the subagent for another answer.
 
 - At startup, the server deletes each worktree folder and each `pi-ui/*` branch that no running task or task in review
   owns. This removes what a crash or a failed cleanup left behind.

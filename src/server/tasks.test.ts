@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { emptyChatState } from "../shared/chat-state.ts";
 import type { Task } from "./projects.ts";
-import { allocateTasks, lastAnswer, outside, overlap, runningText, taskPrompt, updateText } from "./tasks.ts";
+import { taskTool } from "./sessions.ts";
+import { allocateTasks, describeTask, lastAnswer, outside, overlap, runningText, taskPrompt, updateText } from "./tasks.ts";
 
 function task(id: number, additions: string[] = []): Task {
   return {
@@ -88,8 +90,47 @@ test("the added instructions are the last section", () => {
   assert.ok(taskPrompt(plain(2, ["Also A."])).endsWith("## Work folder\n\nYou work in the project folder itself. Other sessions can work in this folder at the same time. Pi UI does not commit your changes.\n\n## Additional instructions\n\nAlso A."));
 });
 
+test("inspect_tasks lists all tasks or selects one by id, not by position", async () => {
+  const board = { id: "board", file: "board", tasks: [{ ...task(1), note: "Setup failed:\nnot found" }, plain(3)] };
+  const inspect = (id?: number) => taskTool(".", board, { name: "inspect_tasks", params: { id } });
+  assert.equal(await inspect(), "1. [review] Task 1 · note: Setup failed: not found\n3. [review] Task 3");
+  const detail = await inspect(3);
+  assert.match(detail, /Task 3: Task 3/);
+  assert.doesNotMatch(detail, /Task 1/);
+  await assert.rejects(inspect(2), /Task 2 does not exist/);
+});
+
+test("inspection shows the latest subagent text and worktree metadata without the conversation or a patch", () => {
+  const detail = describeTask(task(3), {
+    ...emptyChatState,
+    messages: [
+      { role: "user", content: "Earlier question", timestamp: 1 },
+      { role: "assistant", content: [{ type: "text", text: "Earlier answer" }], timestamp: 2, stopReason: "stop" },
+      { role: "assistant", content: [{ type: "text", text: "Latest answer" }], timestamp: 3, stopReason: "stop" },
+    ],
+  }, undefined, { files: ["src/b.ts"], outside: ["src/b.ts"] });
+  assert.match(detail, /Branch: pi-ui\/x\/task-3\nBase commit: abc/);
+  assert.match(detail, /Changed files: src\/b.ts\nChanged files outside the owned files: src\/b.ts/);
+  assert.match(detail, /Latest assistant text:\nLatest answer/);
+  assert.doesNotMatch(detail, /Earlier|Diff since/);
+});
+
+test("close_task requires an explicit outcome and only finishes tasks in review", async () => {
+  const running = plain(1);
+  running.status = "running";
+  const board = { id: "board", file: "board", tasks: [running, plain(3)] };
+  const close = (id: number, outcome: "finish" | "cancel") => taskTool(".", board, { name: "close_task", params: { id, outcome } });
+  // @ts-expect-error A malformed RPC request must never cancel the task by default.
+  await assert.rejects(close(1), /outcome/);
+  await assert.rejects(close(1, "finish"), /Only a task in review can finish/);
+  assert.equal(running.status, "running");
+  assert.equal(await close(1, "cancel"), "Task 1 is cancelled.");
+  assert.equal(await close(3, "finish"), "Task 3 is done.");
+  await assert.rejects(close(3, "cancel"), /already done/);
+});
+
 test("the task update has the branch and the changed files", () => {
-  const text = updateText(task(1), { files: ["src/a.ts"], outside: [], diff: "" });
+  const text = updateText(task(1), { files: ["src/a.ts"], outside: [] });
   assert.ok(text.startsWith(`Task 1 "Task 1" is now in review.`));
   assert.ok(text.includes("Branch: pi-ui/x/task-1"));
   assert.ok(text.includes("Changed files: src/a.ts"));

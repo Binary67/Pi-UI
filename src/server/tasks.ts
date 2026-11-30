@@ -2,8 +2,6 @@ import type { ChatState } from "../shared/chat-state.ts";
 import type { AgentMessage, AssistantMessage } from "../shared/pi-rpc.ts";
 import type { Task } from "./projects.ts";
 
-/** The longest diff text of one task view, in characters. A longer text keeps its end. */
-const DIFF_LIMIT = 10000;
 /** The number of recent tool calls in a task view. */
 const RECENT_CALLS = 10;
 /** The argument that describes a tool call best, in order of preference. */
@@ -12,7 +10,7 @@ const SUMMARY_KEYS = ["command", "path", "pattern", "url", "query"];
 type ToolCall = Extract<AssistantMessage["content"][number], { type: "toolCall" }>;
 
 /** The git changes of a task since its base commit. `outside` has the changed files outside the owned files. */
-export type Changes = { files: string[]; outside: string[]; diff: string };
+export type Changes = { files: string[]; outside: string[] };
 
 /** True while the task is running or in review. */
 export function isActive(task: Task): boolean {
@@ -77,10 +75,6 @@ export function taskPrompt(task: Task): string {
   return sections.join("\n\n");
 }
 
-function cut(text: string, limit: number): string {
-  return text.length > limit ? `…${text.slice(-limit)}` : text;
-}
-
 function messages(state: ChatState): AgentMessage[] {
   return state.streaming ? [...state.messages, state.streaming] : state.messages;
 }
@@ -132,7 +126,7 @@ function formatDuration(ms: number): string {
   return minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
 }
 
-/** One line of `list_tasks`. `state` and `cost` are absent when the session of the task is not live. */
+/** One summary line of `inspect_tasks`. `state` and `cost` are absent when the session of the task is not live. */
 export function taskLine(task: Task, state?: ChatState, cost?: number): string {
   const now = task.status === "running" && state ? activity(state) : undefined;
   return [
@@ -142,12 +136,13 @@ export function taskLine(task: Task, state?: ChatState, cost?: number): string {
     cost !== undefined && `$${cost.toFixed(2)}`,
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(" · ")
+    .replace(/[\r\n]+/g, " ");
 }
 
 /**
- * The view of a task for `get_task`. `state` and `cost` are absent before the subagent starts. `changes` is absent when
- * the task has no worktree.
+ * The detail view of `inspect_tasks`. `state` and `cost` are absent before the subagent starts. Only an active task
+ * with a worktree has `changes`.
  */
 export function describeTask(task: Task, state?: ChatState, cost?: number, changes?: Changes): string {
   const status =
@@ -175,10 +170,7 @@ export function describeTask(task: Task, state?: ChatState, cost?: number, chang
       }
     }
   }
-  if (changes) {
-    lines.push("", changesText(changes));
-    if (changes.diff) lines.push("", "Diff since the base commit:", cut(changes.diff, DIFF_LIMIT));
-  }
+  if (changes) lines.push("", changesText(changes));
   if (state) {
     const latest = messages(state).findLast((message) => message.role === "assistant" && text(message));
     if (latest?.role === "assistant") lines.push("", "Latest assistant text:", text(latest));

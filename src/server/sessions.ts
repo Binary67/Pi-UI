@@ -51,7 +51,6 @@ import {
   changedFiles,
   checkRepo,
   commitAll,
-  diffSince,
   isMerged,
   readBranch,
   removeWorktree,
@@ -70,7 +69,7 @@ const ORCHESTRATOR_ARGS = [
   "--append-system-prompt",
   join(ORCHESTRATOR_DIR, "orchestrator.md"),
   "--tools",
-  "read,grep,find,ls,bash,start_tasks,list_tasks,get_task,message_task,finish_task,cancel_task",
+  "read,grep,find,ls,bash,start_tasks,inspect_tasks,message_task,close_task",
 ];
 const SUBAGENT_ARGS = ["--append-system-prompt", join(ORCHESTRATOR_DIR, "subagent.md")];
 // The worktrees of the tasks, in a folder for each orchestrator: `<orchestrator id>/task-<task id>`.
@@ -429,8 +428,8 @@ async function checkBranch({ dir, branch }: { dir: string; branch: string }): Pr
 async function taskChanges(task: Task): Promise<Changes | undefined> {
   if (!task.worktree) return undefined;
   const { dir, base } = task.worktree;
-  const [files, diff] = await Promise.all([changedFiles(dir, base), diffSince(dir, base)]);
-  return { files, outside: task.files.length ? outside(task, files) : [], diff };
+  const files = await changedFiles(dir, base);
+  return { files, outside: task.files.length ? outside(task, files) : [] };
 }
 
 /** Hold the task update `text` for the orchestrator of `task`. It goes out when the orchestrator is idle. */
@@ -563,23 +562,13 @@ export async function closeTask(path: string, task: Task): Promise<void> {
   }
 }
 
-/** Run `closeTask`. When it fails, the task goes back to review, so that `cancel_task` can try the cleanup again. */
-async function closeOrBack(path: string, task: Task): Promise<void> {
-  try {
-    await closeTask(path, task);
-  } catch (error) {
-    Object.assign(task, { status: "review", note: `The cleanup failed: ${errorText(error)}. Run cancel_task to try again.` });
-    throw error;
-  }
-}
-
 type TaskSpec = Pick<Task, "title" | "prompt"> & { worktree: boolean; files?: string[] };
 /** The parameters of the task tools. Pi checks them against the schemas of the extension, so each tool gets its own. */
 type Batch = { contract?: string; setup?: string; tasks: TaskSpec[] };
 type ToolCall =
   | { name: "start_tasks"; params: Batch }
-  | { name: "list_tasks"; params: Record<string, never> }
-  | { name: "get_task" | "finish_task" | "cancel_task"; params: { id: number } }
+  | { name: "inspect_tasks"; params: { id?: number } }
+  | { name: "close_task"; params: { id: number; outcome: "finish" | "cancel" } }
   | { name: "message_task"; params: { id: number; text: string; mode: StreamingBehavior } };
 
 /** Run the task tool `name` for the orchestrator in `file`. Returns the text for the model. */
@@ -589,8 +578,10 @@ async function runTool(file: string, name: string, params: unknown): Promise<str
   try {
     return await taskTool(found.path, found.orchestrator, { name, params } as ToolCall);
   } finally {
-    saveTasks();
-    broadcastTasks();
+    if (name !== "inspect_tasks") {
+      saveTasks();
+      broadcastTasks();
+    }
   }
 }
 
@@ -636,26 +627,26 @@ async function startBatch(path: string, orchestrator: Orchestrator, params: Batc
   return `Started: ${made.map((task) => `${task.id}. ${task.title}`).join(", ")}. An update arrives when the run of each task ends.`;
 }
 
-async function taskTool(path: string, orchestrator: Orchestrator, { name, params }: ToolCall): Promise<string> {
+export async function taskTool(path: string, orchestrator: Orchestrator, { name, params }: ToolCall): Promise<string> {
   const { tasks } = orchestrator;
   if (name === "start_tasks") {
     if (switching.has(checkout(path))) throw new Error(SWITCH_IN_PROGRESS);
     return allocateTasks(path, () => startBatch(path, orchestrator, params));
   }
-  if (name === "list_tasks") {
+  if (name === "inspect_tasks" && params.id === undefined) {
     const lines = tasks.map((task) => {
       const session = task.file ? sessions.get(task.file) : undefined;
       return taskLine(task, session?.state, session?.info.stats.cost);
     });
     return lines.join("\n") || "No tasks.";
   }
-  if (name !== "get_task" && name !== "message_task" && name !== "finish_task" && name !== "cancel_task") {
+  if (name !== "inspect_tasks" && name !== "message_task" && name !== "close_task") {
     throw new Error(`Unknown task tool: ${name}`);
   }
   const task = tasks.find((item) => item.id === params.id);
   if (!task) throw new Error(`Task ${params.id} does not exist.`);
   switch (name) {
-    case "get_task": {
+    case "inspect_tasks": {
       const changes = isActive(task) ? await taskChanges(task) : undefined;
       if (!task.file) return describeTask(task, undefined, undefined, changes);
       // A session that is not live opens, so that the view has its messages.
@@ -676,28 +667,35 @@ async function taskTool(path: string, orchestrator: Orchestrator, { name, params
       await sendPrompt(session, { type: "prompt", message: params.text, streamingBehavior: params.mode });
       return `Sent to task ${task.id}.`;
     }
-    case "finish_task": {
-      if (task.status !== "review") throw new Error(`Task ${task.id} is ${task.status}. Only a task in review can finish.`);
-      if (task.worktree) {
-        const { dir, branch } = task.worktree;
-        await checkBranch(task.worktree);
-        // Changes after the last commit, such as from a server restart, need a review and a merge too.
-        if (await commitAll(dir, task.title)) {
-          throw new Error(`Task ${task.id} had uncommitted changes. They are now on ${branch}. Review and merge them first.`);
+    case "close_task": {
+      if (params.outcome === "finish") {
+        if (task.status !== "review") throw new Error(`Task ${task.id} is ${task.status}. Only a task in review can finish.`);
+        if (task.worktree) {
+          const { dir, branch } = task.worktree;
+          await checkBranch(task.worktree);
+          // Changes after the last commit, such as from a server restart, need a review and a merge too.
+          if (await commitAll(dir, task.title)) {
+            throw new Error(`Task ${task.id} had uncommitted changes. They are now on ${branch}. Review and merge them first.`);
+          }
+          if (!(await isMerged(path, branch))) {
+            throw new Error(`${branch} is not merged. Merge it into the current branch of the project first.`);
+          }
         }
-        if (!(await isMerged(path, branch))) {
-          throw new Error(`${branch} is not merged. Merge it into the current branch of the project first.`);
-        }
+        Object.assign(task, { status: "done", note: undefined });
+      } else if (params.outcome === "cancel") {
+        if (!isActive(task)) throw new Error(`Task ${task.id} is already ${task.status}.`);
+        task.status = "cancelled";
+      } else {
+        throw new Error('Choose a close_task outcome: "finish" or "cancel".');
       }
-      Object.assign(task, { status: "done", note: undefined });
-      await closeOrBack(path, task);
-      return task.worktree ? `Task ${task.id} is done. Its worktree and branch are deleted.` : `Task ${task.id} is done.`;
-    }
-    case "cancel_task": {
-      if (!isActive(task)) throw new Error(`Task ${task.id} is already ${task.status}.`);
-      task.status = "cancelled";
-      await closeOrBack(path, task);
-      return task.worktree ? `Task ${task.id} is cancelled. Its worktree and branch are deleted.` : `Task ${task.id} is cancelled.`;
+      try {
+        await closeTask(path, task);
+      } catch (error) {
+        task.status = "review";
+        task.note = `The cleanup failed: ${errorText(error)}. Use close_task with outcome "cancel" to retry cleanup with user approval.`;
+        throw error;
+      }
+      return `Task ${task.id} is ${task.status}.${task.worktree ? " Its worktree and branch are deleted." : ""}`;
     }
   }
 }

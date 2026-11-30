@@ -80,19 +80,12 @@ const TOOLS = [
     ),
   },
   {
-    name: "list_tasks",
-    label: "List tasks",
-    promptSnippet: "List the tasks with their status",
-    description: "List all tasks in start order, with status, note, cost, and the current activity of each running task.",
-    parameters: object({}, []),
-  },
-  {
-    name: "get_task",
-    label: "Get task",
-    promptSnippet: "Show the progress or the result of one task",
+    name: "inspect_tasks",
+    label: "Inspect tasks",
+    promptSnippet: "List task statuses, or inspect one task by id",
     description:
-      "Show one task: status, run time, prompt, owned files, contract, added instructions, current tool, recent tool calls, the latest text of the subagent, and cost. For a task with a worktree, it also shows the worktree, branch, base commit, changed files, changed files outside the owned files, and the diff since the base commit. Use it to check progress and to review a task.",
-    parameters: object({ id: ID }, ["id"]),
+      "Omit id for one status line per task in start order. Supply a task id for its instructions, progress, recent tool calls, and latest subagent text. For an active worktree, this includes its branch, base commit, and changed file names, not the diff. Neither form asks the subagent a question.",
+    parameters: object({ id: ID }, []),
   },
   {
     name: "message_task",
@@ -115,22 +108,13 @@ const TOOLS = [
     ),
   },
   {
-    name: "finish_task",
+    name: "close_task",
     executionMode: "sequential" as const,
-    label: "Finish task",
-    promptSnippet: "Close a task in review",
+    label: "Close task",
+    promptSnippet: "Finish a reviewed task, or cancel an active task with user approval",
     description:
-      "Close a task in review and mark it done. For a task with a worktree, call it after you merged its branch into the current branch of the project. Pi UI checks the merge, stops the subagent, and deletes the worktree and the branch. For a task without a worktree, it stops the subagent and closes the task.",
-    parameters: object({ id: ID }, ["id"]),
-  },
-  {
-    name: "cancel_task",
-    executionMode: "sequential" as const,
-    label: "Cancel task",
-    promptSnippet: "Cancel a task",
-    description:
-      "Cancel a running task or a task in review. Its subagent stops. A worktree and its branch are deleted without a merge. The changes of a task without a worktree stay in the project folder.",
-    parameters: object({ id: ID }, ["id"]),
+      "Stop the subagent and close its task. Finish only a task in review, after merging its worktree branch if it has one. Cancel a running task or a task in review only with user approval. Both outcomes delete the task worktree and branch; cancel can discard unmerged changes. Changes made in the project folder stay there.",
+    parameters: object({ id: ID, outcome: { type: "string", enum: ["finish", "cancel"] } }, ["id", "outcome"]),
   },
 ];
 
