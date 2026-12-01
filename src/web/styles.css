@@ -495,21 +495,20 @@ textarea::placeholder {
   transition: opacity 0.15s;
 }
 
-/* The button that shows the hidden conversations of a project. It looks like a link, not like a session. */
+/* The button that shows the hidden conversations of a project. It is a quiet row, aligned with the session titles. */
 .session-more {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 10px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--accent);
+  width: 100%;
+  padding: 7px 10px;
+  font-size: 13px;
+  color: var(--text-3);
+  text-align: left;
   border-radius: 10px;
-  transition: background 0.15s;
+  transition: background 0.15s, color 0.15s;
 }
 
 .session-more:hover {
-  background: rgb(0 102 204 / 0.08);
+  color: var(--text);
+  background: rgb(29 29 31 / 0.06);
 }
 
 /* When the remove button shows, it takes the place of the dot. */

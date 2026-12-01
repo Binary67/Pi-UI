@@ -2,7 +2,6 @@ import {
   Bot,
   ChevronDown,
   ChevronRight,
-  ChevronUp,
   Folder,
   FolderInput,
   FolderOpen,
@@ -182,6 +181,8 @@ export function Sidebar({
   function projectSection(project: Project) {
     const conversations = expanded.has(project.path) ? sidebarSessions(project, tasks) : [];
     const all = showAll.has(project.path);
+    // One hidden session takes the same space as the button, so the list folds only when it hides two or more.
+    const foldable = conversations.length > recentLimit + 1;
     // An open folder shows that the project shows its sessions.
     const folder = expanded.has(project.path) ? (
       <FolderOpen size={14} className="project-icon" />
@@ -247,7 +248,7 @@ export function Sidebar({
         </div>
         {expanded.has(project.path) && (
           <ul className="sessions">
-            {(all ? conversations : conversations.slice(0, recentLimit)).map((item) => {
+            {(all || !foldable ? conversations : conversations.slice(0, recentLimit)).map((item) => {
               const { children } = item;
               if (!children) return sessionRow(project, item);
               // The orchestrator also shows its children while the page shows one of them.
@@ -297,7 +298,7 @@ export function Sidebar({
                 </Fragment>
               );
             })}
-            {conversations.length > recentLimit && (
+            {foldable && (
               <li>
                 <button
                   className="session-more"
@@ -309,7 +310,6 @@ export function Sidebar({
                     return next;
                   })}
                 >
-                  {all ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
                   {all ? "Show less" : `Show ${conversations.length - recentLimit} more`}
                 </button>
               </li>
