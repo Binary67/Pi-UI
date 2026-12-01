@@ -21,7 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { memo, type ReactNode, useRef, useState } from "react";
-import Markdown, { type Components } from "react-markdown";
+import Markdown, { type Components, defaultUrlTransform, type UrlTransform } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import type { AgentMessage, AssistantMessage } from "../shared/chat-state.ts";
@@ -50,16 +50,22 @@ const SUMMARY_KEYS = ["command", "path", "pattern", "url", "query"];
 const REMARK_PLUGINS = [remarkGfm];
 const REHYPE_PLUGINS = [rehypeHighlight];
 
+/** The default transform drops `data:` URLs. An image source keeps its `data:image/` URL, so the `img` component shows it. */
+const urlTransform: UrlTransform = (url, key, node) =>
+  key === "src" && node.tagName === "img" && /^data:image\//i.test(url) ? url : defaultUrlTransform(url);
+
 const MARKDOWN_COMPONENTS: Components = {
   a: ({ node, ...props }) => <a {...props} target="_blank" rel="noreferrer" />,
   // A remote image loads with no click, so model output could leak data through its URL. Only `data:` images load.
   img: ({ src, alt }) =>
     typeof src === "string" && src.startsWith("data:") ? (
       <img src={src} alt={alt} />
-    ) : (
-      <a href={typeof src === "string" ? src : undefined} target="_blank" rel="noreferrer">
+    ) : src ? (
+      <a href={src} target="_blank" rel="noreferrer">
         {alt || src}
       </a>
+    ) : (
+      alt
     ),
   pre: ({ node, children }) => {
     const code = node?.children[0];
@@ -143,7 +149,7 @@ function CodeBlock({ language, children }: { language?: string; children: ReactN
 const MarkdownText = memo(function MarkdownText({ text }: { text: string }) {
   return (
     <div className="markdown">
-      <Markdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={MARKDOWN_COMPONENTS}>
+      <Markdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={MARKDOWN_COMPONENTS} urlTransform={urlTransform}>
         {text}
       </Markdown>
     </div>
