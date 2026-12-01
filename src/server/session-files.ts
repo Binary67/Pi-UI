@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFile, rename, stat, writeFile } from "node:fs/promises";
+import { open, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { AgentMessage } from "../shared/pi-rpc.ts";
 import { lastAnswer } from "./tasks.ts";
@@ -62,8 +62,34 @@ function messageText(message: AgentMessage): string {
 
 type SessionListing = { path: string; title: string; modified: number };
 
-// The listing of each file, by path. A file is read again only after its modification time or size changes.
-const listings = new Map<string, { mtimeMs: number; size: number; listing: SessionListing }>();
+// What the listing needs from a session file. `head` has the bytes of the file up to the end of the header line.
+type Summary = { head: Buffer; started: number; name?: string; firstMessage: string; modified: number };
+
+/** Add the record in `line` to `summary`. The first record is the header, and `head` has the file up to its end. */
+function addLine(summary: Summary | undefined, line: string, head: Buffer): Summary | undefined {
+  let record;
+  try {
+    record = JSON.parse(line);
+  } catch {
+    // Like readSession, skip malformed lines.
+    return summary;
+  }
+  if (!summary) {
+    if (record?.type !== "session") throw new Error("Invalid session file");
+    return { head: Buffer.from(head), started: Date.parse(record.timestamp), firstMessage: "", modified: 0 };
+  }
+  const entry = record as SessionEntry;
+  if (entry.type === "session_info") summary.name = entry.name?.trim() || undefined;
+  const message = entry.type === "message" ? entry.message : undefined;
+  if (message?.role !== "user" && message?.role !== "assistant") return summary;
+  summary.modified = Math.max(summary.modified, message.timestamp);
+  if (!summary.firstMessage && message.role === "user") summary.firstMessage = messageText(message);
+  return summary;
+}
+
+// The summary of each file, by path, up to `offset`: the end of the last complete line that was read. Pi appends to
+// session files, so a file that only grew is read again from `offset`.
+const listings = new Map<string, { mtimeMs: number; size: number; offset: number; summary?: Summary; listing: SessionListing }>();
 
 /** Only inspect files already kept by the UI, without scanning Pi's installation or session directories. */
 export async function listSessions(files: string[]): Promise<SessionListing[]> {
@@ -73,22 +99,37 @@ export async function listSessions(files: string[]): Promise<SessionListing[]> {
         const { mtimeMs, size } = await stat(path);
         const cached = listings.get(path);
         if (cached?.mtimeMs === mtimeMs && cached.size === size) return cached.listing;
-        const { header, entries } = await readSession(path);
-        let firstMessage = "";
-        let modified = 0;
-        for (const entry of entries) {
-          const message = entry.type === "message" ? entry.message : undefined;
-          if (message?.role !== "user" && message?.role !== "assistant") continue;
-          modified = Math.max(modified, message.timestamp);
-          if (!firstMessage && message.role === "user") firstMessage = messageText(message);
+        const file = await open(path);
+        try {
+          // Read from the start when the file shrank, or when it does not start with the cached header.
+          let from = cached?.summary && size >= cached.size ? cached.offset : 0;
+          if (from) {
+            const { head } = cached!.summary!;
+            const start = Buffer.alloc(head.length);
+            const read = await file.read(start, 0, head.length, 0);
+            if (read.bytesRead !== head.length || !start.equals(head)) from = 0;
+          }
+          const buffer = Buffer.alloc(size - from);
+          const data = buffer.subarray(0, (await file.read(buffer, 0, buffer.length, from)).bytesRead);
+          let summary = from ? cached!.summary : undefined;
+          let end = 0;
+          for (let eol; (eol = data.indexOf(10, end)) !== -1; end = eol + 1) {
+            summary = addLine(summary, data.toString("utf8", end, eol), data.subarray(0, eol + 1));
+          }
+          // A last line without LF may still be written: count it in this listing, and read it again next time.
+          const tail = data.toString("utf8", end);
+          const current = tail ? addLine(summary && { ...summary }, tail, data) : summary;
+          if (!current) throw new Error(`Invalid session file: ${path}`);
+          const listing = {
+            path,
+            title: current.name ?? (current.firstMessage || "(no messages)"),
+            modified: Math.max(current.modified, current.started),
+          };
+          listings.set(path, { mtimeMs, size, offset: from + end, summary, listing });
+          return listing;
+        } finally {
+          await file.close();
         }
-        const listing = {
-          path,
-          title: sessionName(entries) ?? (firstMessage || "(no messages)"),
-          modified: Math.max(modified, Date.parse(header.timestamp)),
-        };
-        listings.set(path, { mtimeMs, size, listing });
-        return listing;
       } catch {
         // Pi's session list also leaves out missing or unreadable files.
         return null;
