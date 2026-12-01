@@ -38,10 +38,14 @@ async function openMicrophone(): Promise<MediaStream> {
   });
   if (stream.getAudioTracks()[0].label === saved.label) return stream;
   // The page has a microphone now, so the browser gives the labels of the devices.
-  const found = (await navigator.mediaDevices.enumerateDevices()).find(
-    (device) => device.kind === "audioinput" && device.label === saved.label,
-  );
-  for (const track of stream.getTracks()) track.stop();
+  let found: MediaDeviceInfo | undefined;
+  try {
+    found = (await navigator.mediaDevices.enumerateDevices()).find(
+      (device) => device.kind === "audioinput" && device.label === saved.label,
+    );
+  } finally {
+    for (const track of stream.getTracks()) track.stop();
+  }
   if (!found) throw new Error(NOT_CONNECTED);
   const exact = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: false, deviceId: { exact: found.deviceId } },
