@@ -56,7 +56,7 @@ export function App() {
   /** The usage of the last 30 days. Null while the page waits for the server. */
   const [usage, setUsage] = useState<UsageDay[] | null>(null);
   // A saved session opens at once. The skeleton shows until it opens, so the welcome screen does not flash.
-  const [loading, setLoading] = useState(() => localStorage.getItem(VIEW_KEY) !== null);
+  const [loading, setLoading] = useState(() => sessionStorage.getItem(VIEW_KEY) !== null);
   const [errors, setErrors] = useState<string[]>([]);
   const [atBottom, setAtBottom] = useState(true);
   const running = session?.state.running ?? false;

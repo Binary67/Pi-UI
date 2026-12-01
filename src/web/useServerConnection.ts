@@ -16,7 +16,7 @@ import type {
 } from "../shared/protocol.ts";
 import type { ComposerDraft } from "./composerDraft.ts";
 
-/** The session that this browser shows. A reconnect or a reload opens it again. */
+/** The session that this tab shows. A reconnect or a reload opens it again. */
 export const VIEW_KEY = "pi-ui:session";
 /** The wait before the first reconnect. Each failed attempt doubles it, up to the maximum. */
 const RECONNECT_MIN_MS = 500;
@@ -100,14 +100,14 @@ export function useServerConnection({ draft, setSession, setLoading, setErrors, 
         delay = RECONNECT_MIN_MS;
         setConnected(true);
         send({ type: "list_folders", path: "" });
-        const view = localStorage.getItem(VIEW_KEY);
+        const view = sessionStorage.getItem(VIEW_KEY);
         if (view) {
           try {
             const { cwd, file } = JSON.parse(view) as { cwd: string; file: string };
             send({ type: "start", cwd, file });
           } catch {
             // A corrupt saved view must not stop the ping timer.
-            localStorage.removeItem(VIEW_KEY);
+            sessionStorage.removeItem(VIEW_KEY);
           }
         }
         pingTimer = setInterval(ping, PING_MS);
@@ -136,10 +136,10 @@ export function useServerConnection({ draft, setSession, setLoading, setErrors, 
             if (data.session) {
               draft.open(data.session.file, data.forkId);
               setPicking(false);
-              localStorage.setItem(VIEW_KEY, JSON.stringify({ cwd: data.session.cwd, file: data.session.file }));
+              sessionStorage.setItem(VIEW_KEY, JSON.stringify({ cwd: data.session.cwd, file: data.session.file }));
             } else {
               if (data.forkId !== undefined) draft.dropFork(data.forkId);
-              localStorage.removeItem(VIEW_KEY);
+              sessionStorage.removeItem(VIEW_KEY);
             }
             break;
           case "starting":
