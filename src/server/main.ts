@@ -98,7 +98,7 @@ server.on("connection", (socket) => {
       message = parseClientMessage(String(data));
       await handle(socket, message);
     } catch (error) {
-      const request = message?.type === "prompt" || message?.type === "transcribe"
+      const request = message?.type === "prompt" || message?.type === "transcribe" || message?.type === "fork"
         ? { type: message.type, id: message.id, file: message.file } : undefined;
       send(socket, { type: "error", message: error instanceof Error ? error.message : String(error), request });
     }

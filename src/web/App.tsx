@@ -206,9 +206,9 @@ export function App() {
   const fork = useCallback(
     (timestamp: number, forkText: string, forkImages: PromptImage[]) => {
       if (!sessionFile) return;
-      send({ type: "fork", file: sessionFile, timestamp });
-      // The new session opens with the content. The draft of this session stays.
-      draft.holdFork(sessionFile, forkText, forkImages);
+      const id = crypto.randomUUID();
+      if (send({ type: "fork", id, file: sessionFile, timestamp })) draft.holdFork(id, forkText, forkImages);
+      else setErrors((current) => [...current, "The fork request could not be sent."]);
     },
     [sessionFile],
   );

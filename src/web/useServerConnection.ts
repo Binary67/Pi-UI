@@ -134,10 +134,11 @@ export function useServerConnection({ draft, setSession, setLoading, setErrors, 
             setErrors([]);
             setLoading(false);
             if (data.session) {
-              draft.open(data.session.file);
+              draft.open(data.session.file, data.forkId);
               setPicking(false);
               localStorage.setItem(VIEW_KEY, JSON.stringify({ cwd: data.session.cwd, file: data.session.file }));
             } else {
+              if (data.forkId !== undefined) draft.dropFork(data.forkId);
               localStorage.removeItem(VIEW_KEY);
             }
             break;
@@ -189,16 +190,17 @@ export function useServerConnection({ draft, setSession, setLoading, setErrors, 
             setUsage(data.days);
             break;
           case "error":
-            if (data.request) {
-              const { file, id, type } = data.request;
-              if (type === "prompt") draft.finishPrompt(file, id, data.message);
-              else draft.finishTranscript(file, id, { error: data.message });
+            if (data.request?.type === "prompt") {
+              draft.finishPrompt(data.request.file, data.request.id, data.message);
               break;
             }
+            if (data.request?.type === "transcribe") {
+              draft.finishTranscript(data.request.file, data.request.id, { error: data.message });
+              break;
+            }
+            if (data.request?.type === "fork") draft.dropFork(data.request.id);
             setErrors((current) => [...current, data.message]);
             setLoading(false);
-            // A failed fork opens no session. Its content must not go to a later session.
-            draft.dropFork();
             break;
         }
       };
@@ -224,7 +226,6 @@ export function useServerConnection({ draft, setSession, setLoading, setErrors, 
       setConnected(false);
       setLoading(false);
       draft.disconnected();
-      draft.dropFork();
       timer = setTimeout(connect, delay);
       delay = Math.min(delay * 2, RECONNECT_MAX_MS);
     }

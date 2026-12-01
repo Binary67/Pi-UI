@@ -8,7 +8,7 @@ test("a valid message passes", () => {
     { type: "transcribe", id: "recording", file: "a.jsonl", audio: "abc", mimeType: "audio/mp4" },
     { type: "start", cwd: "/work" },
     { type: "start", cwd: "/work", file: "/work/a.jsonl" },
-    { type: "fork", file: "a.jsonl", timestamp: 5 },
+    { type: "fork", id: "fork-id", file: "a.jsonl", timestamp: 5 },
     { type: "switch_branch", file: "a.jsonl", branch: "main", create: false },
     { type: "set_thinking_level", file: "a.jsonl", level: "high" },
     { type: "get_subagent" },
@@ -38,6 +38,7 @@ test("an unknown type throws", () => {
 });
 
 test("a missing field throws", () => {
+  assert.throws(() => parseClientMessage('{"type":"fork","file":"a","timestamp":5}'), /"fork" has a wrong field: id/);
   assert.throws(() => parseClientMessage('{"type":"prompt","file":"a","images":[],"streamingBehavior":"steer"}'), /"prompt" has a wrong field: text/);
 });
 

@@ -68,11 +68,13 @@ const SESSIONS_DIR = join(homedir(), ".pi", "agent", "sessions");
  * Show a new session in `folder`, or the session in `file`, on the page of `socket`. With `workspace`, the project of
  * `folder` goes into that workspace.
  */
-async function start(socket: WebSocket, folder: string, file?: string, workspace?: string): Promise<void> {
+async function start(
+  socket: WebSocket, folder: string, file?: string, { workspace, forkId }: { workspace?: string; forkId?: string } = {},
+): Promise<void> {
   // A saved session can be gone: removed, or a new session that stopped before Pi saved it. The page shows the start
   // screen. The check runs first, so a removed project is not added again.
   if (file && !sessions.has(file) && !opening.has(file) && !isKept(file)) {
-    return send(socket, { type: "snapshot", session: null });
+    return send(socket, { type: "snapshot", session: null, forkId });
   }
   const cwd = toPath(folder);
   const info = await stat(cwd).catch(() => undefined);
@@ -92,13 +94,14 @@ async function start(socket: WebSocket, folder: string, file?: string, workspace
   if (listed && !isKept(session.file)) {
     // The session was removed while it opened. The page goes back to the start screen.
     views.delete(socket);
-    send(socket, { type: "snapshot", session: null });
+    send(socket, { type: "snapshot", session: null, forkId });
     release(session.file);
   } else {
     // Set the view and send the snapshot in the same tick, so no event falls between them.
     views.set(socket, session.file);
     send(socket, {
       type: "snapshot",
+      forkId,
       session: { cwd: session.cwd, file: session.file, state: session.state, info: session.info },
     });
     if (markRead(session.file)) void broadcastProjects();
@@ -202,12 +205,24 @@ export async function handle(socket: WebSocket, message: ClientMessage): Promise
       return broadcast({ type: "favourites", keys });
     }
     case "start":
-    case "orchestrator": {
-      const run = (starting.get(socket) ?? Promise.resolve()).then(() =>
-        message.type === "start"
-          ? start(socket, message.cwd, message.file, message.workspace)
-          : startOrchestrator(socket, message.cwd),
-      );
+    case "orchestrator":
+    case "fork": {
+      const run = (starting.get(socket) ?? Promise.resolve()).then(async () => {
+        if (message.type === "start") return start(socket, message.cwd, message.file, { workspace: message.workspace });
+        if (message.type === "orchestrator") return startOrchestrator(socket, message.cwd);
+        const session = sessions.get(message.file);
+        if (!session) throw new Error("Start a session first.");
+        if (findOrchestrator(session.file) || findTask(session.file)) {
+          throw new Error("A multi-agent session or a task session cannot be forked.");
+        }
+        const taken = (await listProjects()).find((project) => project.path === session.cwd)?.sessions.map((item) => item.title) ?? [];
+        const file = await forkSession(session.file, message.timestamp, taken);
+        if (file) {
+          keepSession(session.cwd, file);
+          await broadcastProjects();
+        }
+        return start(socket, session.cwd, file, { forkId: message.id });
+      });
       starting.set(socket, run.catch(() => {}));
       return run;
     }
@@ -306,18 +321,5 @@ export async function handle(socket: WebSocket, message: ClientMessage): Promise
       await session.pi.send({ type: "set_thinking_level", level: message.level });
       await refresh(session);
       return rememberChoice(session);
-    case "fork": {
-      if (findOrchestrator(session.file) || findTask(session.file)) {
-        throw new Error("A multi-agent session or a task session cannot be forked.");
-      }
-      const taken = (await listProjects()).find((project) => project.path === session.cwd)?.sessions.map((item) => item.title) ?? [];
-      const file = await forkSession(session.file, message.timestamp, taken);
-      if (file) {
-        keepSession(session.cwd, file);
-        await broadcastProjects();
-      }
-      // The fork opens in its own Pi process, after the other starts of the page. The original session does not change.
-      return handle(socket, { type: "start", cwd: session.cwd, file });
-    }
   }
 }

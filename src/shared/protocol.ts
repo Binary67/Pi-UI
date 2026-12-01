@@ -70,7 +70,7 @@ export type ClientMessage =
   /** Add the model with `key`, `provider/id`, to the favourite models, or remove it. */
   | { type: "set_favourite"; key: string; favourite: boolean }
   /** Copy the session in `file` up to its user message with `timestamp` into a new session, then show it. */
-  | { type: "fork"; file: string; timestamp: number }
+  | { type: "fork"; id: string; file: string; timestamp: number }
   /** Read the branch of the session in `file` again. The answer is a `branch` message. */
   | { type: "list_branches"; file: string }
   /** Switch the project of the session in `file` to `branch`. With `create`, make the branch from the current commit first. */
@@ -156,8 +156,8 @@ export type UsageDay = {
 export type ServerMessage =
   /** The tailnet URL that opens this UI on other devices. Null when remote access is off. */
   | { type: "remote"; url: string | null }
-  /** The session that this page shows now. */
-  | { type: "snapshot"; session: SessionSnapshot | null }
+  /** The session that this page shows now. Only the snapshot answering a fork carries its request ID. */
+  | { type: "snapshot"; session: SessionSnapshot | null; forkId?: string }
   /** A new Pi process starts. The next snapshot or error ends the wait. */
   | { type: "starting" }
   /** The workspaces are in creation order. */
@@ -185,4 +185,4 @@ export type ServerMessage =
   | { type: "usage"; days: UsageDay[] }
   /** The answer to a `ping`. */
   | { type: "pong" }
-  | { type: "error"; message: string; request?: { type: "prompt" | "transcribe"; id: string; file: string } };
+  | { type: "error"; message: string; request?: { type: "prompt" | "transcribe" | "fork"; id: string; file: string } };

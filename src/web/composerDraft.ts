@@ -25,8 +25,7 @@ const EMPTY: Draft = { text: "", images: [], recordings: [] };
 export function createDraft() {
   const drafts = new Map<string, Draft>();
   let current = "";
-  /** The content of a fork. The first snapshot of another session than `from` takes it. */
-  let fork: { from: string; text: string; images: PromptImage[] } | null = null;
+  const forks = new Map<string, { text: string; images: PromptImage[] }>();
   const listeners = new Set<() => void>();
 
   function notify() {
@@ -51,23 +50,23 @@ export function createDraft() {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    /** Show the draft of the session in `file`. A held fork content replaces the draft of the new session. */
-    open(file: string) {
+    open(file: string, forkId?: string) {
       current = file;
-      if (fork && file !== fork.from) {
-        change("text", fork.text);
-        change("images", fork.images);
-        fork = null;
+      if (forkId !== undefined) {
+        const fork = forks.get(forkId);
+        if (fork) {
+          forks.delete(forkId);
+          patch(file, fork);
+          return;
+        }
       }
       notify();
     },
-    /** Hold the content of a fork of the session in `from` until the snapshot of the new session arrives. */
-    holdFork(from: string, text: string, images: PromptImage[]) {
-      fork = { from, text, images };
+    holdFork(id: string, text: string, images: PromptImage[]) {
+      forks.set(id, { text, images });
     },
-    /** Drop the held fork content, when the fork does not open. */
-    dropFork() {
-      fork = null;
+    dropFork(id: string) {
+      forks.delete(id);
     },
     submit(file: string): Submission | undefined {
       const draft = drafts.get(file) ?? EMPTY;
@@ -104,6 +103,7 @@ export function createDraft() {
       else patch(file, { recordings, text: [draft.text, result.text].filter((part) => part.trim()).join(" ") });
     },
     disconnected() {
+      forks.clear();
       for (const [file, draft] of drafts) {
         if (draft.submission && draft.submission.error === undefined) {
           patch(file, { submission: { ...draft.submission, error: "Delivery was not confirmed. Check the chat before resending." } });

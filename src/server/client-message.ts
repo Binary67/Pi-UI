@@ -29,7 +29,7 @@ const FIELDS: { [Type in ClientMessage["type"]]: Record<string, Check> } = {
   set_subagent_model: { provider: text, modelId: text },
   set_subagent_thinking_level: { level: oneOf("off", "minimal", "low", "medium", "high", "xhigh") },
   set_favourite: { key: text, favourite: flag },
-  fork: { file: text, timestamp: number },
+  fork: { file: text, timestamp: number, id: text },
   list_branches: { file: text },
   switch_branch: { file: text, branch: text, create: flag },
   remove_project: { path: text },

@@ -22,6 +22,33 @@ test("rejection restores text and attachments without replacing later edits in e
   assert.deepEqual(draft.get().images.map(({ data }) => data), ["abc", "xyz"]);
 });
 
+test("only a matching fork snapshot receives its text and attachments, exactly once", () => {
+  const draft = createDraft();
+  const image = { type: "image" as const, mimeType: "image/png", data: "original" };
+  draft.open("other");
+  draft.setText("Unsent");
+  draft.setImages([image]);
+  draft.open("source");
+  draft.holdFork("first", "First fork", []);
+  draft.holdFork("second", "Second fork", [{ ...image, data: "copied" }]);
+  draft.open("other");
+  assert.equal(draft.get().text, "Unsent");
+  assert.deepEqual(draft.get().images, [image]);
+  draft.dropFork("first");
+  draft.open("new", "second");
+  assert.equal(draft.get().text, "Second fork");
+  assert.equal(draft.get().images[0].data, "copied");
+  draft.setText("Edited");
+  draft.open("new", "second");
+  assert.equal(draft.get().text, "Edited");
+  draft.open("other", "first");
+  assert.equal(draft.get().text, "Unsent");
+  draft.holdFork("offline", "Stale fork", []);
+  draft.disconnected();
+  draft.open("other", "offline");
+  assert.equal(draft.get().text, "Unsent");
+});
+
 test("an acknowledgment clears only its submission; uncertain delivery needs a user decision", () => {
   const draft = createDraft();
   draft.open("A");
