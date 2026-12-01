@@ -256,17 +256,14 @@ export function Sidebar({
               return (
                 <Fragment key={item.file}>
                   <li className={item.file === sessionFile ? "session-row active" : "session-row"}>
-                    {children.length > 0 ? (
-                      <button
-                        className="session-toggle"
-                        onClick={() => onToggleOrchestrator(item.file)}
-                        title={open ? "Fold tasks" : "Unfold tasks"}
-                      >
-                        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                      </button>
-                    ) : (
-                      <span className="session-toggle" />
-                    )}
+                    <button
+                      className="session-toggle"
+                      onClick={() => onToggleOrchestrator(item.file)}
+                      disabled={children.length === 0}
+                      title={children.length === 0 ? "No tasks yet" : open ? "Fold tasks" : "Unfold tasks"}
+                    >
+                      {open && children.length > 0 ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                    </button>
                     <button
                       className="session-open"
                       onClick={() => onOpenSession(project.path, item.file)}

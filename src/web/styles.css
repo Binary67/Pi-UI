@@ -410,7 +410,7 @@ textarea::placeholder {
   background: rgb(29 29 31 / 0.09);
 }
 
-/* The chevron of an orchestrator row. A row without task sessions keeps an empty slot, so the icons align. */
+/* The chevron of an orchestrator row. A row without task sessions shows it dimmed, so the row does not change when tasks start. */
 .session-toggle {
   display: grid;
   flex: none;
@@ -421,8 +421,13 @@ textarea::placeholder {
   color: var(--text-3);
 }
 
-.session-toggle:hover {
+.session-toggle:hover:not(:disabled) {
   color: var(--text);
+}
+
+.session-toggle:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .session-toggle + .session-open {
