@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -205,6 +205,91 @@ test("a fork of a numbered fork drops its number, and a title without the prefix
   assert.equal(await forkName(numbered, ["Fork: X", "Fork: X (2)"]), "Fork: X (3)");
   const plan = await namedChat(dir, "plan", "Plan (2)");
   assert.equal(await forkName(plan, []), "Fork: Plan (2)");
+});
+
+// A fresh path has no cached listing, so a copy of the file gives the result of a full read.
+async function fullListing(file: string): ReturnType<typeof listSessions> {
+  const copy = `${file}.copy.jsonl`;
+  await copyFile(file, copy);
+  return (await listSessions([copy])).map((session) => ({ ...session, path: file }));
+}
+
+function lines(...entries: unknown[]): string {
+  return entries.map((entry) => JSON.stringify(entry) + "\n").join("");
+}
+
+test("a file that grew is listed like a full read, with a later name and message timestamp", async (t) => {
+  const file = await writeSession(await fixture(t), "grow", [
+    message("u1", null, { role: "user", content: "First", timestamp: 1000 }),
+    { type: "session_info", id: "n1", parentId: "u1", timestamp: "2026-11-13T01:00:00.000Z", name: "Early" },
+  ], "1970-01-01T00:00:00.000Z");
+  assert.deepEqual(await listSessions([file]), [{ path: file, title: "Early", modified: 1000 }]);
+  await appendFile(file, lines(
+    message("a1", "u1", { role: "assistant", content: [], timestamp: 7000 }),
+    message("u2", "a1", { role: "user", content: "Second", timestamp: 3000 }),
+    { type: "session_info", id: "n2", parentId: "u2", timestamp: "2026-11-13T02:00:00.000Z", name: " Later " },
+  ));
+  const grown = await listSessions([file]);
+  assert.deepEqual(grown, [{ path: file, title: "Later", modified: 7000 }]);
+  assert.deepEqual(grown, await fullListing(file));
+  await appendFile(file, lines({ type: "session_info", id: "n3", parentId: "n2", timestamp: "2026-11-13T03:00:00.000Z", name: "" }));
+  assert.deepEqual(await listSessions([file]), [{ path: file, title: "First", modified: 7000 }]);
+});
+
+test("a partial last line is read again when it is complete, and counted once", async (t) => {
+  const file = await writeSession(await fixture(t), "partial", [
+    message("u1", null, { role: "user", content: "First", timestamp: 1000 }),
+  ], "1970-01-01T00:00:00.000Z");
+  await listSessions([file]);
+  const line = JSON.stringify(message("a1", "u1", { role: "assistant", content: [], timestamp: 5000 }));
+  await appendFile(file, line.slice(0, 20));
+  assert.deepEqual(await listSessions([file]), [{ path: file, title: "First", modified: 1000 }]);
+  await appendFile(file, line.slice(20));
+  // The line is valid JSON, so a full read counts it before its LF is written.
+  assert.deepEqual(await listSessions([file]), [{ path: file, title: "First", modified: 5000 }]);
+  assert.deepEqual(await listSessions([file]), await fullListing(file));
+  await appendFile(file, "\n" + lines({ type: "session_info", id: "n1", parentId: "a1", timestamp: "2026-11-13T01:00:00.000Z", name: "Named" }));
+  const completed = await listSessions([file]);
+  assert.deepEqual(completed, [{ path: file, title: "Named", modified: 5000 }]);
+  assert.deepEqual(completed, await fullListing(file));
+});
+
+test("a file that was rewritten shorter, or with another header, is read in full", async (t) => {
+  const dir = await fixture(t);
+  const file = await namedChat(dir, "rewritten", "A long name that makes the file longer");
+  assert.equal((await listSessions([file]))[0].title, "A long name that makes the file longer");
+  await writeSession(dir, "rewritten", [message("u1", null, { role: "user", content: "Short", timestamp: 9000 })], "1970-01-01T00:00:00.000Z");
+  assert.deepEqual(await listSessions([file]), [{ path: file, title: "Short", modified: 9000 }]);
+  assert.deepEqual(await listSessions([file]), await fullListing(file));
+  // Longer than the cached file, but not the cached header: the appended part alone would give wrong data.
+  await writeSession(dir, "rewritten", [
+    message("u1", null, { role: "user", content: "Other first message", timestamp: 100 }),
+    message("a1", "u1", { role: "assistant", content: [], timestamp: 200 }),
+    message("u2", "a1", { role: "user", content: "Other second message", timestamp: 300 }),
+  ], "1970-01-02T00:00:00.000Z");
+  const other = await listSessions([file]);
+  assert.deepEqual(other, [{ path: file, title: "Other first message", modified: 86400000 }]);
+  assert.deepEqual(other, await fullListing(file));
+});
+
+test("multi-byte text before and inside the appended part is read by bytes", async (t) => {
+  const file = await writeSession(await fixture(t), "multibyte", [
+    message("u1", null, { role: "user", content: "日本語 😀 text", timestamp: 1000 }),
+    { type: "session_info", id: "n1", parentId: "u1", timestamp: "2026-11-13T01:00:00.000Z", name: "名前 🎉" },
+  ], "1970-01-01T00:00:00.000Z");
+  assert.deepEqual(await listSessions([file]), [{ path: file, title: "名前 🎉", modified: 1000 }]);
+  // Split the next line inside the 4 bytes of an emoji.
+  const next = Buffer.from(lines(
+    message("a1", "u1", { role: "assistant", content: [{ type: "text", text: "返事 🚀" }], timestamp: 4000 }),
+    { type: "session_info", id: "n2", parentId: "a1", timestamp: "2026-11-13T02:00:00.000Z", name: "新しい名前 🚀" },
+  ));
+  const split = next.indexOf("🚀") + 2;
+  await appendFile(file, next.subarray(0, split));
+  assert.deepEqual(await listSessions([file]), [{ path: file, title: "名前 🎉", modified: 1000 }]);
+  await appendFile(file, next.subarray(split));
+  const grown = await listSessions([file]);
+  assert.deepEqual(grown, [{ path: file, title: "新しい名前 🚀", modified: 4000 }]);
+  assert.deepEqual(grown, await fullListing(file));
 });
 
 test("a new fork is listed before its source", async (t) => {
