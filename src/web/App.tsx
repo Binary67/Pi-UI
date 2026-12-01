@@ -1,11 +1,11 @@
 import { ArrowDown, ArrowLeft, CornerLeftUp, Folder, ListTodo, Menu, SquarePen, Workflow } from "lucide-react";
 import { type ChangeEvent, type FormEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
-import type { AgentMessage } from "../shared/chat-state.ts";
-import type { Project, PromptImage, SessionSnapshot, UsageDay } from "../shared/protocol.ts";
+import type { AgentMessage, AssistantMessage } from "../shared/chat-state.ts";
+import type { Project, PromptImage, SessionSnapshot, TaskSummary, UsageDay } from "../shared/protocol.ts";
 import { Composer, TOUCH, scrollToBottom } from "./Composer.tsx";
 import { createDraft } from "./composerDraft.ts";
 import { Dashboard } from "./Dashboard.tsx";
-import { groupTurns } from "./groupTurns.ts";
+import { groupTurns, lastTurnStart, type Turn } from "./groupTurns.ts";
 import {
   Banner,
   MessageView,
@@ -25,6 +25,7 @@ import { useServerConnection, VIEW_KEY } from "./useServerConnection.ts";
 
 /** Distance in pixels from the page bottom that still counts as "at the bottom". */
 const BOTTOM_SLACK = 80;
+const NO_TASKS: TaskSummary[] = [];
 function greeting(): string {
   const hour = new Date().getHours();
   return hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
@@ -236,9 +237,17 @@ export function App() {
         ...session.state.followUp.map((text) => ({ kind: "Follow-up", text })),
       ]
     : [];
+  // The streamed message belongs to the last turn. The turns before it depend only on `messages`, which changes only on
+  // `message_end`. The first message of the last turn goes into the group, so the last finished turn has its successor.
+  const tailStart = useMemo(() => lastTurnStart(messages), [messages]);
+  const finished = useMemo(
+    () => groupTurns(messages.slice(0, tailStart + 1), null, false).slice(0, -1),
+    [messages, tailStart],
+  );
   // One list, so a streamed message keeps its element when it completes.
-  const items = useMemo(() => (streaming ? [...messages, streaming] : messages), [messages, streaming]);
-  const turns = useMemo(() => groupTurns(items, streaming, running), [items, streaming, running]);
+  const tail = groupTurns(streaming ? [...messages.slice(tailStart), streaming] : messages.slice(tailStart), streaming, running).map(
+    (turn) => ({ ...turn, start: turn.start + tailStart }),
+  );
   // The messages array changes only on `message_end`, so the map stays the same while streaming.
   const sessionMessages = session?.state.messages;
   const results = useMemo(() => {
@@ -259,54 +268,64 @@ export function App() {
   const taskSession = session && Object.values(tasks).flat().find((task) => task.file === session.file);
   // The server rejects a fork of an orchestrator or a task session.
   const canFork = session && orchestrator?.file !== session.file && !taskSession;
-  const orchestratorTasks = (orchestrator && tasks[orchestrator.file]) || [];
-  const view = (message: AgentMessage, key: number, extra?: Pick<MessageViewProps, "part" | "children">) => (
-    <MessageView
-      key={key}
-      message={message}
-      results={results}
-      running={running}
-      streaming={message === streaming}
-      taskStatus={
-        message.role === "custom" && message.customType === "task_update"
-          ? orchestratorTasks.find((task) => task.id === (message.details as { id: number }).id)?.status
-          : undefined
+  const orchestratorTasks = (orchestrator && tasks[orchestrator.file]) || NO_TASKS;
+  /** The elements of the turns. `live` is the streamed message, which only the last turn has. */
+  const renderTurns = (list: Turn[], live: AssistantMessage | null) => {
+    const view = (message: AgentMessage, key: number, extra?: Pick<MessageViewProps, "part" | "children">) => (
+      <MessageView
+        key={key}
+        message={message}
+        results={results}
+        running={running}
+        streaming={message === live}
+        taskStatus={
+          message.role === "custom" && message.customType === "task_update"
+            ? orchestratorTasks.find((task) => task.id === (message.details as { id: number }).id)?.status
+            : undefined
+        }
+        onFork={canFork ? fork : undefined}
+        {...extra}
+      />
+    );
+    // The keys stay the item indexes, so the answer keeps its element when the turn collapses.
+    const thread: ReactNode[] = [];
+    for (const { start, messages: turn, work } of list) {
+      if (!work) {
+        thread.push(...turn.map((message, index) => view(message, start + index)));
+      } else if (work.earlier && work.first === 1 && turn[0].role === "custom") {
+        const children = <Steps messages={turn.slice(1)} results={results} running={running} streaming={live} />;
+        thread.push(view(turn[0], start, { children }));
+      } else {
+        const { first, last, errors, duration, thinking } = work;
+        // The steps of the group. With thinking, the answer is the last message, and only its thoughts show.
+        const steps = turn.slice(first, thinking ? last + 1 : last);
+        thread.push(
+          ...turn.slice(0, first).map((message, index) => view(message, start + index)),
+          <WorkGroup key={`work-${start}`} duration={duration} summary={describeWork(steps)} errors={errors}>
+            <Steps
+              messages={steps}
+              results={results}
+              running={running}
+              streaming={live}
+              answer={thinking}
+            />
+          </WorkGroup>,
+          ...turn.slice(last).map((message, index) => {
+            // The thinking of the answer shows in the group, so only its text shows here.
+            const showText = index === 0 && thinking;
+            return view(message, start + last + index, showText ? { part: "text" } : undefined);
+          }),
+        );
       }
-      onFork={canFork ? fork : undefined}
-      {...extra}
-    />
-  );
-  // The keys stay the item indexes, so the answer keeps its element when the turn collapses.
-  const thread: ReactNode[] = [];
-  for (const { start, messages: turn, work } of turns) {
-    if (!work) {
-      thread.push(...turn.map((message, index) => view(message, start + index)));
-    } else if (work.earlier && work.first === 1 && turn[0].role === "custom") {
-      const children = <Steps messages={turn.slice(1)} results={results} running={running} streaming={streaming} />;
-      thread.push(view(turn[0], start, { children }));
-    } else {
-      const { first, last, errors, duration, thinking } = work;
-      // The steps of the group. With thinking, the answer is the last message, and only its thoughts show.
-      const steps = turn.slice(first, thinking ? last + 1 : last);
-      thread.push(
-        ...turn.slice(0, first).map((message, index) => view(message, start + index)),
-        <WorkGroup key={`work-${start}`} duration={duration} summary={describeWork(steps)} errors={errors}>
-          <Steps
-            messages={steps}
-            results={results}
-            running={running}
-            streaming={streaming}
-            answer={thinking}
-          />
-        </WorkGroup>,
-        ...turn.slice(last).map((message, index) => {
-          // The thinking of the answer shows in the group, so only its text shows here.
-          const showText = index === 0 && thinking;
-          return view(message, start + last + index, showText ? { part: "text" } : undefined);
-        }),
-      );
     }
-  }
+    return thread;
+  };
+  // The elements of the finished turns stay the same objects while streaming, so React skips them.
+  const finishedThread = useMemo(
+    () => renderTurns(finished, null),
+    [finished, results, running, orchestratorTasks, canFork, fork],
+  );
+  const thread = [...finishedThread, ...renderTurns(tail, streaming)];
 
   // The task board shows with the orchestrator, and with the subagent sessions of its tasks.
   const showBoard = showChat && orchestrator;
@@ -394,7 +413,7 @@ export function App() {
             <main className="thread">
               <div className="column">
                 {thread}
-                {running && !streaming?.content.length && !turns.at(-1)?.work && <Working />}
+                {running && !streaming?.content.length && !tail.at(-1)?.work && <Working />}
                 {errors.map((error, index) => (
                   <Banner key={index}>{error}</Banner>
                 ))}

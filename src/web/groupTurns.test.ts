@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AgentMessage, AssistantMessage } from "../shared/chat-state.ts";
-import { groupTurns } from "./groupTurns.ts";
+import { groupTurns, lastTurnStart } from "./groupTurns.ts";
 
 let time = 0;
 
@@ -139,4 +139,30 @@ test("a turn that stops with no answer collapses its steps before its last messa
   // An earlier turn collapses fully also when it ends with an error.
   const earlier = groupTurns([...items, update(1), assistant(["Fine."])], null, false);
   assert.equal(earlier[0].work?.earlier, true);
+});
+
+test("the turns before the last turn group the same without the streaming message", () => {
+  const streaming = assistant(["Par"]);
+  const messages = [
+    user("Start tasks"),
+    assistant(["tool"], "toolUse"),
+    result(),
+    update(1),
+    assistant(["Task 1 is fine."]),
+    user("More"),
+    assistant(["tool"], "toolUse"),
+    result(),
+  ];
+  const items = [...messages, streaming];
+  const tailStart = lastTurnStart(items);
+  assert.equal(tailStart, 5);
+  const finished = groupTurns(messages.slice(0, tailStart + 1), null, false).slice(0, -1);
+  const [tail] = groupTurns(items.slice(tailStart), streaming, true);
+  assert.deepEqual([...finished, { ...tail, start: tail.start + tailStart }], groupTurns(items, streaming, true));
+});
+
+test("the last turn starts at its first message, or at 0 without a starting message", () => {
+  assert.equal(lastTurnStart([]), 0);
+  assert.equal(lastTurnStart([assistant(["Hi"])]), 0);
+  assert.equal(lastTurnStart([user("Hi"), assistant(["Hi"]), update(1), assistant(["Hi"])]), 2);
 });
