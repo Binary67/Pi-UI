@@ -20,7 +20,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { memo, type ReactNode, useRef, useState } from "react";
+import { memo, type ReactNode, useEffect, useRef, useState } from "react";
 import Markdown, { type Components, defaultUrlTransform, type UrlTransform } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
@@ -49,6 +49,8 @@ const TOOL_ICONS: Record<string, LucideIcon> = {
 const SUMMARY_KEYS = ["command", "path", "pattern", "url", "query"];
 const REMARK_PLUGINS = [remarkGfm];
 const REHYPE_PLUGINS = [rehypeHighlight];
+/** The longest time in milliseconds that the markdown of a streaming text shows an old text. */
+const STREAM_THROTTLE = 100;
 
 /** The default transform drops `data:` URLs. An image source keeps its `data:image/` URL, so the `img` component shows it. */
 const urlTransform: UrlTransform = (url, key, node) =>
@@ -145,8 +147,8 @@ function CodeBlock({ language, children }: { language?: string; children: ReactN
   );
 }
 
-/** Memoized, so a streamed update does not parse and highlight the unchanged messages again. */
-const MarkdownText = memo(function MarkdownText({ text }: { text: string }) {
+/** Memoized, so a render with the same text does not parse and highlight the text again. */
+const Rendered = memo(function Rendered({ text }: { text: string }) {
   return (
     <div className="markdown">
       <Markdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={MARKDOWN_COMPONENTS} urlTransform={urlTransform}>
@@ -154,6 +156,37 @@ const MarkdownText = memo(function MarkdownText({ text }: { text: string }) {
       </Markdown>
     </div>
   );
+});
+
+/**
+ * The text itself, or while `live` is true, the text as of the last `STREAM_THROTTLE` milliseconds. A text that streams
+ * changes every frame, and a full parse of it is slow. The final text shows at once, when `live` turns false.
+ */
+function useThrottled(text: string, live: boolean): string {
+  const [shown, setShown] = useState(text);
+  const latest = useRef(text);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  latest.current = text;
+  useEffect(() => {
+    if (!live || timer.current !== undefined) return;
+    timer.current = setTimeout(() => {
+      timer.current = undefined;
+      setShown(latest.current);
+    }, STREAM_THROTTLE);
+  }, [text, live]);
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current);
+      timer.current = undefined;
+    },
+    [],
+  );
+  return live ? shown : text;
+}
+
+/** Memoized, so a streamed update does not render the unchanged messages again. `live` is true while the text streams. */
+const MarkdownText = memo(function MarkdownText({ text, live = false }: { text: string; live?: boolean }) {
+  return <Rendered text={useThrottled(text, live)} />;
 });
 
 function ThinkingBlock({ text }: { text: string }) {
@@ -200,7 +233,7 @@ function WorkStep({ step, results, running }: { step: Step; results: ToolResults
             if (getSelection()?.isCollapsed !== false) setOpen(!open);
           }}
         >
-          <MarkdownText text={notes.join("\n\n")} />
+          <MarkdownText text={notes.join("\n\n")} live={streaming} />
         </div>
       )}
       {!notes.length && !calls.length && streaming && <span className="shimmer">Thinking…</span>}
@@ -519,7 +552,7 @@ export const MessageView = memo(function MessageView({
     <div className="message assistant">
       {message.content.map((block, index) => {
         if (part && block.type !== part) return null;
-        if (block.type === "text") return block.text.trim() && <MarkdownText key={index} text={block.text} />;
+        if (block.type === "text") return block.text.trim() && <MarkdownText key={index} text={block.text} live={streaming} />;
         if (block.type === "thinking") return block.thinking.trim() && <ThinkingBlock key={index} text={block.thinking} />;
         return <ToolCard key={index} call={block} result={results.get(block.id)} running={running} />;
       })}

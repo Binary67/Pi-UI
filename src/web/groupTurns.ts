@@ -24,6 +24,11 @@ function startsTurn(message: AgentMessage): boolean {
   return message.role === "user" || (message.role === "custom" && message.customType === "task_update");
 }
 
+/** The index of the first message of the last turn. It is 0 when no message starts a turn. */
+export function lastTurnStart(items: AgentMessage[]): number {
+  return Math.max(0, items.findLastIndex(startsTurn));
+}
+
 /** The number of failed tool calls in the messages. */
 function countErrors(messages: AgentMessage[]): number {
   return messages.filter((message) => message.role === "toolResult" && message.isError).length;
