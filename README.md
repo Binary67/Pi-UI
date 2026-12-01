@@ -80,20 +80,23 @@ active tasks: their subagents stop, and the worktrees and branches of the tasks 
 files stay. The **X** is hidden while the orchestrator runs. When you remove a project, its multi-agent sessions are
 removed in the same way.
 
-1. You discuss the problem with the orchestrator. It splits the problem into tasks. A task is a title and a free-text
-   prompt. The orchestrator delegates work that is large, that can run in parallel, or that would fill its context,
-   such as research, review, analysis, and code changes. It does quick lookups itself. It never edits files.
+1. You discuss the problem with the orchestrator. It can investigate directly or delegate, for example when independent
+   questions can be answered in parallel. It verifies findings that affect important decisions. It delegates all file
+   edits to subagents. Each task has a title and a free-text prompt.
 2. The orchestrator decides for each task if it gets a git worktree. It uses a worktree when two or more tasks change
    project files at the same time, or when a change needs a review before it enters the project branch. It uses no
    worktree for a task that changes nothing, or when the project is not a git repository. A task without a worktree that
    changes files must be the only active task that changes files. The orchestrator does not merge a branch while it
    runs.
-3. Tasks that must fit together get a shared contract: interfaces, types, names, and decisions. The prompt of each task
-   has the goal, the owned files, the inputs, the outputs, and the acceptance criteria with the checks to run. A
-   subagent does not see the conversation, so a prompt must stand alone. Owned files are optional. A file belongs to
-   only one active task across all orchestrators of the project. Two tasks that need the same file run one after the other.
-4. A task that changes files starts only after you agree to the plan: the prompts, the contract, and the setup command.
-   A task that changes nothing, such as research, can start without approval. Its prompt says `Do not change files.`
+3. Each task prompt stands alone. It names the result and how to check it. Tasks share a contract only when they depend
+   on the same interface or decision. A task that edits files while another task is active declares its owned paths.
+   Only one active task across all orchestrators of the project may own a file. A verified research finding, for example,
+   can start dependent work while the research task is still in review. A task that needs merged code waits for the merge.
+   A task that needs to edit a file another task owns waits for that task to close.
+4. Read-only research needs no approval. A read-only task's prompt says `Do not change files.` Before implementation,
+   the orchestrator explains the goal, scope, intended changes, checks, and any setup command. It waits for your explicit
+   approval. Subagents then work without asking you again. The orchestrator can split or reorder tasks and request
+   corrections without new approval. If the scope or risk changes, it asks you before proceeding with that change.
 5. A task with a worktree gets a new git worktree in `~/.pi-ui/worktrees/<orchestrator id>/task-<task id>` and a new
    branch from the last commit. The server runs the setup command of the plan in the worktree, such as `npm ci`, and
    then starts the subagent there. When a run ends, the server commits the changes on the task branch. The task goes
@@ -109,8 +112,8 @@ removed in the same way.
 7. Each task update has the full last answer of the subagent and the tasks that still run. For a task with a worktree,
    it also has the branch and the changed files, with the changed files outside the owned files. The server holds the
    updates while the orchestrator runs, and sends them one at a time when it is idle. It drops an update when its task
-   has left review in the meantime, for example after cancellation. The orchestrator waits for the tasks that still
-   run when it needs their results. It does not poll. After a server restart, the orchestrator gets the task updates
+   has left review in the meantime, for example after cancellation. If a needed result is missing, the orchestrator waits
+   for an update instead of polling. After a server restart, the orchestrator gets the task updates
    that it did not get before. `close_task` with outcome `finish` refuses a worktree that is not on its task branch.
 8. For a status check, `inspect_tasks` gives one line per task. With a task id, it shows that task's details and its
    subagent's latest text. For an active worktree it lists the branch, base commit, and changed file names, not the diff.
