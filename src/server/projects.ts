@@ -29,8 +29,6 @@ export type Task = Omit<TaskSummary, "activity"> & {
   started?: number;
   /** True when the user sent a message to the subagent after the last task update. */
   direct?: boolean;
-  /** True while the task update of the last run is not delivered to the orchestrator. */
-  pending?: boolean;
   /** Snapshot of the run whose update is pending; a later run collects its own direct messages. */
   pendingResult?: { answer?: string; direct?: boolean };
 };

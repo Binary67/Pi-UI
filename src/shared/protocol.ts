@@ -135,6 +135,8 @@ export type TaskSummary = {
   file?: string;
   /** Why the task is in review, such as an error. */
   note?: string;
+  /** True while the task update of the last run is not delivered to the orchestrator. */
+  pending?: boolean;
   /** The setup command or the last tool call of a running task, such as `edit src/app.ts`. */
   activity?: string;
 };

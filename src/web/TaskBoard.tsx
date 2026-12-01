@@ -57,6 +57,9 @@ export function TaskBoard({ tasks, active, open, onOpen, onClose, onOrchestrator
                   {task.status === "running" && task.activity && (
                     <span className="card-activity shimmer">{task.activity}</span>
                   )}
+                  {task.status === "review" && task.pending && (
+                    <span className="card-note">Waiting for the orchestrator.</span>
+                  )}
                   {task.note && <span className="card-note">{task.note}</span>}
                 </button>
               </li>

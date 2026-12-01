@@ -53,11 +53,11 @@ export function broadcastTasks(): void {
   broadcast(statusMessage());
 }
 
-function taskSummary({ id, title, status, file, note, setup }: Task): TaskSummary {
+function taskSummary({ id, title, status, file, note, pending, setup }: Task): TaskSummary {
   const state = status === "running" && file ? sessions.get(file)?.state : undefined;
   // A running task without a session runs its setup command.
   const now = status === "running" && !file ? setup && `setup: ${setup}` : state && activity(state);
-  return { id, title, status, file, note, activity: now || undefined };
+  return { id, title, status, file, note, pending, activity: now || undefined };
 }
 
 export function tasksMessage(): ServerMessage {

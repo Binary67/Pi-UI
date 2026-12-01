@@ -479,6 +479,7 @@ async function deliver(file: string): Promise<void> {
             task.pending = false;
             delete task.pendingResult;
             saveTasks();
+            broadcastTasks();
           }
           return;
         }
