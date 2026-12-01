@@ -544,6 +544,14 @@ async function launchTask(path: string, task: Task, signal: AbortSignal): Promis
   broadcastTasks();
 }
 
+// A task stays in review during the Git checks. Do not let a new prompt start work after the clean-worktree check.
+const checkingFinish = new Set<Task>();
+
+export function checkTaskPrompt(task: Task): void {
+  if (checkingFinish.has(task)) throw new Error(`Task ${task.id} is closing.`);
+  if (!isActive(task)) throw new Error(`This task is ${task.status}. Ask the orchestrator for a new task.`);
+}
+
 /** Stop the subagent of `task`. Then delete its worktree and branch, if it has them. The session moves to the project folder. */
 export async function closeTask(path: string, task: Task): Promise<void> {
   closingTasks.set(task, path);
@@ -655,30 +663,43 @@ export async function taskTool(path: string, orchestrator: Orchestrator, { name,
       return describeTask(task, session.state, session.info.stats.cost, changes);
     }
     case "message_task": {
-      if (!isActive(task)) throw new Error(`Task ${task.id} is ${task.status}. Propose a new task instead.`);
-      task.additions.push(params.text);
+      checkTaskPrompt(task);
       // A task without a session runs its setup now (if it has a worktree), or could not start.
       if (!task.file) {
+        task.additions.push(params.text);
         if (task.status === "running") return `Added to the prompt of task ${task.id}. Its subagent gets it after the setup.`;
         startTask(path, task);
         return `Task ${task.id} starts again, with the added instructions.`;
       }
-      const session = await open(path, task.file);
+      const session = sessions.get(task.file) ?? await open(path, task.file);
+      checkTaskPrompt(task); // The task could close while its session opened.
+      task.additions.push(params.text);
       await sendPrompt(session, { type: "prompt", message: params.text, streamingBehavior: params.mode });
       return `Sent to task ${task.id}.`;
     }
     case "close_task": {
+      if (checkingFinish.has(task)) throw new Error(`Task ${task.id} is closing.`);
       if (params.outcome === "finish") {
         if (task.status !== "review") throw new Error(`Task ${task.id} is ${task.status}. Only a task in review can finish.`);
+        const session = task.file ? sessions.get(task.file) : undefined;
+        if (session && (session.pendingPrompts || session.awaitingRun || session.state.running)) {
+          throw new Error(`Task ${task.id} has a prompt or run in progress. Wait until it ends.`);
+        }
         if (task.worktree) {
-          const { dir, branch } = task.worktree;
-          await checkBranch(task.worktree);
-          // Changes after the last commit, such as from a server restart, need a review and a merge too.
-          if (await commitAll(dir, task.title)) {
-            throw new Error(`Task ${task.id} had uncommitted changes. They are now on ${branch}. Review and merge them first.`);
-          }
-          if (!(await isMerged(path, branch))) {
-            throw new Error(`${branch} is not merged. Merge it into the current branch of the project first.`);
+          checkingFinish.add(task);
+          try {
+            const { dir, branch } = task.worktree;
+            await checkBranch(task.worktree);
+            if (await commitAll(dir, task.title)) {
+              throw new Error(`Task ${task.id} had uncommitted changes. They are now on ${branch}. Review and merge them first.`);
+            }
+            if (!(await isMerged(path, branch))) {
+              throw new Error(`${branch} is not merged. Merge it into the current branch of the project first.`);
+            }
+            // Removing the orchestrator cancels its tasks, even during the checks.
+            if (task.status !== "review") throw new Error(`Task ${task.id} is ${task.status}.`);
+          } finally {
+            checkingFinish.delete(task);
           }
         }
         Object.assign(task, { status: "done", note: undefined });

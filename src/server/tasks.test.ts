@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { emptyChatState } from "../shared/chat-state.ts";
 import type { Task } from "./projects.ts";
-import { taskTool } from "./sessions.ts";
+import { checkTaskPrompt, taskTool } from "./sessions.ts";
+import { sessions, type Session } from "./state.ts";
 import { allocateTasks, describeTask, lastAnswer, outside, overlap, runningText, taskPrompt, updateText } from "./tasks.ts";
 
 function task(id: number, additions: string[] = []): Task {
@@ -127,6 +128,36 @@ test("close_task requires an explicit outcome and only finishes tasks in review"
   assert.equal(await close(1, "cancel"), "Task 1 is cancelled.");
   assert.equal(await close(3, "finish"), "Task 3 is done.");
   await assert.rejects(close(3, "cancel"), /already done/);
+});
+
+test("finish blocks new prompts during Git checks and releases the task when a check fails", async () => {
+  const reviewed = task(1);
+  reviewed.worktree!.dir = import.meta.filename; // Not a directory. The branch check must fail without changing a repo.
+  const board = { id: "board", file: "board", tasks: [reviewed] };
+  const closing = taskTool(".", board, { name: "close_task", params: { id: 1, outcome: "finish" } });
+  assert.throws(() => checkTaskPrompt(reviewed), /is closing/);
+  await assert.rejects(taskTool(".", board, { name: "message_task", params: { id: 1, text: "More", mode: "steer" } }), /is closing/);
+  assert.deepEqual(reviewed.additions, []);
+  await assert.rejects(closing, /not in a git repository/);
+  assert.equal(reviewed.status, "review");
+  assert.doesNotThrow(() => checkTaskPrompt(reviewed));
+});
+
+test("finish refuses a submitted prompt before acknowledgment, before agent_start, and during its run", async (t) => {
+  const reviewed = { ...plain(1), file: "reviewed" };
+  const board = { id: "board", file: "board", tasks: [reviewed] };
+  const session = { pendingPrompts: 1, awaitingRun: false, state: { running: false } } as Session;
+  sessions.set(reviewed.file, session);
+  t.after(() => { sessions.delete(reviewed.file); });
+  const finish = () => taskTool(".", board, { name: "close_task", params: { id: 1, outcome: "finish" } });
+  await assert.rejects(finish(), /prompt or run in progress/);
+  session.pendingPrompts = 0;
+  session.awaitingRun = true;
+  await assert.rejects(finish(), /prompt or run in progress/);
+  session.awaitingRun = false;
+  session.state.running = true;
+  await assert.rejects(finish(), /prompt or run in progress/);
+  assert.equal(reviewed.status, "review");
 });
 
 test("the task update has the branch and the changed files", () => {

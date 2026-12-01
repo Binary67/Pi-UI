@@ -39,6 +39,7 @@ import {
 } from "./projects.ts";
 import { forkSession } from "./session-files.ts";
 import {
+  checkTaskPrompt,
   closeTask,
   dropSpare,
   held,
@@ -248,10 +249,7 @@ export async function handle(socket: WebSocket, message: ClientMessage): Promise
       return broadcastProjects();
   }
   const task = findTask(message.file)?.task;
-  // A done or cancelled task has no worktree any more. Its subagent would change the project folder directly.
-  if (message.type === "prompt" && task && !isActive(task)) {
-    throw new Error(`This task is ${task.status}. Ask the orchestrator for a new task.`);
-  }
+  if (message.type === "prompt" && task) checkTaskPrompt(task);
   const session = sessions.get(message.file);
   if (!session) throw new Error("Start a session first.");
   switch (message.type) {
