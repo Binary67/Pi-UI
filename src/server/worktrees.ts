@@ -123,10 +123,15 @@ export async function commitAll(dir: string, message: string): Promise<boolean> 
   return true;
 }
 
-/** The files that changed in the worktree `dir` since the commit `base`, with uncommitted and new files. */
+/** The merge base of the current commit of the repository in `path` and `branch`. */
+export async function mergeBase(path: string, branch: string): Promise<string> {
+  return (await git(path, ["merge-base", "HEAD", branch])).trim();
+}
+
+/** The files that changed in the worktree `dir` since the commit `base`, with uncommitted and new files. A rename lists both paths. */
 export async function changedFiles(dir: string, base: string): Promise<string[]> {
   const [tracked, untracked] = await Promise.all([
-    git(dir, ["diff", "--name-only", "-z", base]),
+    git(dir, ["diff", "--name-only", "--no-renames", "-z", base]),
     git(dir, ["ls-files", "--others", "--exclude-standard", "-z"]),
   ]);
   return [...tracked.split("\0"), ...untracked.split("\0")].filter(Boolean);

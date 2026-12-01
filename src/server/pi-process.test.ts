@@ -222,3 +222,45 @@ process.stdin.on("data", (chunk) => {
   await pi.send({ type: "get_state" });
   assert.deepEqual(events, [{ type: "queue_update", steering: ["a"], followUp: [] }]);
 });
+
+test("an error in the event handler or the exit handler does not stop the stream or the close", { timeout: 5000 }, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-ui-fake-pi-throw-"));
+  await writeFile(join(dir, "pi"), `#!${process.execPath}
+let buffer = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let newline;
+  while ((newline = buffer.indexOf("\\n")) !== -1) {
+    const command = JSON.parse(buffer.slice(0, newline));
+    buffer = buffer.slice(newline + 1);
+    if (command.type !== "get_state") continue;
+    process.stdout.write(JSON.stringify({ type: "queue_update", steering: ["a"], followUp: [] }) + "\\n");
+    process.stdout.write(JSON.stringify({ type: "queue_update", steering: ["b"], followUp: [] }) + "\\n");
+    process.stdout.write(JSON.stringify({ type: "response", command: command.type, id: command.id, success: true, data: {} }) + "\\n");
+  }
+});
+`, { mode: 0o755 });
+  const events: JsonAgentSessionEvent[] = [];
+  const path = process.env.PATH;
+  let pi: PiProcess;
+  try {
+    process.env.PATH = dir;
+    pi = new PiProcess(dir, [], (event) => {
+      events.push(event);
+      throw new Error("Handler failure");
+    }, () => {
+      throw new Error("Exit failure");
+    });
+  } finally {
+    if (path === undefined) delete process.env.PATH;
+    else process.env.PATH = path;
+  }
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const errors = t.mock.method(console, "error", () => {});
+  await pi.send({ type: "get_state" });
+  assert.equal(events.length, 2);
+  await pi.stop();
+  assert.equal(pi.exited, true);
+  assert.equal(errors.mock.callCount(), 3);
+});

@@ -101,6 +101,13 @@ test("inspect_tasks lists all tasks or selects one by id, not by position", asyn
   await assert.rejects(inspect(2), /Task 2 does not exist/);
 });
 
+test("inspect_tasks shows a note instead of failing when git fails", async () => {
+  const board = { id: "board", file: "board", tasks: [task(1)] };
+  const detail = await taskTool(".", board, { name: "inspect_tasks", params: { id: 1 } });
+  assert.match(detail, /Note: The server could not read the changes: /);
+  assert.match(detail, /Task 1: Task 1/);
+});
+
 test("inspection shows the latest subagent text and worktree metadata without the conversation or a patch", () => {
   const detail = describeTask(task(3), {
     ...emptyChatState,

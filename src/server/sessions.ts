@@ -52,6 +52,7 @@ import {
   checkRepo,
   commitAll,
   isMerged,
+  mergeBase,
   readBranch,
   removeWorktree,
   runSetup,
@@ -88,6 +89,10 @@ export const held = new Map<string, Map<Task, { path: string; update: Task; text
 // The orchestrators that got an update and have not settled since. `state.running` becomes true only at `agent_start`,
 // so without this set, a second update could go to Pi before the run of the first one starts.
 export const inFlight = new Set<string>();
+// A failed send of an update tries again this many times, after this many ms. `retries` counts the failures of each orchestrator.
+const MAX_RETRIES = 3;
+const RETRY_MS = 5000;
+const retries = new Map<string, number>();
 
 /**
  * Start a Pi process for the session in `file`, or for a new session in `cwd`, with the extra Pi options `args`. The
@@ -224,6 +229,8 @@ export async function sendPrompt(session: Session, command: Extract<RpcCommand, 
   } finally {
     session.pendingPrompts--;
     broadcast(statusMessage());
+    // A held update waits for this prompt. When the prompt starts no run, no agent_settled event would send the update.
+    if (held.has(session.file)) deliver(session.file).catch((error: unknown) => console.error("Could not send a task update:", error));
   }
 }
 
@@ -404,7 +411,7 @@ export async function report(path: string, task: Task): Promise<void> {
       });
   }
   // A git failure must not lose the update.
-  const changes = await taskChanges(task).catch((error: unknown) => {
+  const changes = await taskChanges(path, task).catch((error: unknown) => {
     update.note = [update.note, `The server could not read the changes: ${errorText(error)}`].filter(Boolean).join(" ");
     return undefined;
   });
@@ -424,11 +431,14 @@ async function checkBranch({ dir, branch }: { dir: string; branch: string }): Pr
   );
 }
 
-/** The git changes of `task` in its worktree. Undefined when the task has no worktree. */
-async function taskChanges(task: Task): Promise<Changes | undefined> {
+/**
+ * The git changes of `task` in its worktree, since the merge base of the task branch and the current commit of the project
+ * in `path`. So the commits of the project that the subagent merged are not changes. Undefined when the task has no worktree.
+ */
+async function taskChanges(path: string, task: Task): Promise<Changes | undefined> {
   if (!task.worktree) return undefined;
-  const { dir, base } = task.worktree;
-  const files = await changedFiles(dir, base);
+  const { dir, branch } = task.worktree;
+  const files = await changedFiles(dir, await mergeBase(path, branch));
   return { files, outside: task.files.length ? outside(task, files) : [] };
 }
 
@@ -449,7 +459,9 @@ async function notify(path: string, task: Task, update: Task, text: string): Pro
 /** Send the next held update to the orchestrator in `file`, if it is idle. The update starts a turn of the orchestrator. */
 async function deliver(file: string): Promise<void> {
   const queue = held.get(file);
-  if (!queue || inFlight.has(file) || sessions.get(file)?.state.running) return;
+  const live = sessions.get(file);
+  // A user prompt that is starting also holds the updates. If it starts no run, its end calls deliver again.
+  if (!queue || inFlight.has(file) || live?.state.running || live?.pendingPrompts || live?.awaitingRun) return;
   for (const [task, entry] of queue) {
     const { path, update, text } = entry;
     // An update that is out of date must not open the session of the orchestrator.
@@ -474,6 +486,7 @@ async function deliver(file: string): Promise<void> {
             streamingBehavior: "followUp",
           });
           // The entry stays in the queue until the send worked. A newer update of the task can replace it meanwhile.
+          retries.delete(file);
           if (queue.get(task) === entry && task.pendingResult === update.pendingResult) {
             queue.delete(task);
             task.pending = false;
@@ -489,8 +502,18 @@ async function deliver(file: string): Promise<void> {
         release(session.file);
       }
     } catch (error) {
-      // A failed send must not block the next updates.
+      // A failed send must not block the next updates. It tries again later, a few times. An update that was dropped or
+      // replaced, or a removed orchestrator, needs no retry.
       inFlight.delete(file);
+      const failures = (retries.get(file) ?? 0) + 1;
+      if (queue.get(task) === entry && failures <= MAX_RETRIES) {
+        retries.set(file, failures);
+        setTimeout(() => {
+          deliver(file).catch((retryError: unknown) => console.error("Could not send a task update:", retryError));
+        }, RETRY_MS).unref();
+      } else {
+        retries.delete(file);
+      }
       throw error;
     }
   }
@@ -523,11 +546,13 @@ async function launchTask(path: string, task: Task, signal: AbortSignal): Promis
   Object.assign(task, { status: "running", started: Date.now(), note: undefined, pending: false, pendingResult: undefined });
   saveTasks();
   broadcastTasks();
+  let session: Session | undefined;
+  let prompted = false;
   try {
     if (task.worktree && task.setup) await runSetup(task.worktree.dir, task.setup, signal);
     // The task can be cancelled during its setup.
     if (task.status !== "running") return;
-    const session = register(
+    session = register(
       await launch(path, undefined, [...SUBAGENT_ARGS, "--name", task.title], task.worktree?.dir),
     );
     task.file = session.file;
@@ -538,9 +563,18 @@ async function launchTask(path: string, task: Task, signal: AbortSignal): Promis
     await applyChoice(session, "subagent");
     if (task.status !== "running") return;
     await sendPrompt(session, { type: "prompt", message: taskPrompt(task) });
+    prompted = true;
   } catch (error) {
     // When the Pi process exited, its exit handler already moved the task to review.
     if (task.status === "running") toReview(path, task, `The task could not start: ${errorText(error)}`);
+  } finally {
+    // The subagent did not get the task prompt. A cancelled task is left to `closeTask`. Otherwise the session stops and
+    // the task has no session, so that `message_task` starts it again with the full prompt.
+    if (session && !prompted && isActive(task)) {
+      delete task.file;
+      saveTasks();
+      await stopSession(session.file);
+    }
   }
   broadcastTasks();
 }
@@ -656,14 +690,25 @@ export async function taskTool(path: string, orchestrator: Orchestrator, { name,
   if (!task) throw new Error(`Task ${params.id} does not exist.`);
   switch (name) {
     case "inspect_tasks": {
-      const changes = isActive(task) ? await taskChanges(task) : undefined;
-      if (!task.file) return describeTask(task, undefined, undefined, changes);
+      // A git failure must not hide the task. It becomes a note, as in a task update.
+      let view = task;
+      const changes = isActive(task)
+        ? await taskChanges(path, task).catch((error: unknown) => {
+            view = { ...task, note: [task.note, `The server could not read the changes: ${errorText(error)}`].filter(Boolean).join(" ") };
+            return undefined;
+          })
+        : undefined;
+      if (!task.file) return describeTask(view, undefined, undefined, changes);
       // A session that is not live opens, so that the view has its messages.
       const session = await open(path, task.file);
       release(session.file);
-      return describeTask(task, session.state, session.info.stats.cost, changes);
+      return describeTask(view, session.state, session.info.stats.cost, changes);
     }
     case "message_task": {
+      checkTaskPrompt(task);
+      // The first prompt of a subagent that is starting is already made. Wait until it is sent, so that this text does not
+      // become part of it or get lost. If the start failed, the task has no session and starts again below.
+      if (task.file) await launches.get(task);
       checkTaskPrompt(task);
       // A task without a session runs its setup now (if it has a worktree), or could not start.
       if (!task.file) {
@@ -674,8 +719,8 @@ export async function taskTool(path: string, orchestrator: Orchestrator, { name,
       }
       const session = sessions.get(task.file) ?? await open(path, task.file);
       checkTaskPrompt(task); // The task could close while its session opened.
-      task.additions.push(params.text);
       await sendPrompt(session, { type: "prompt", message: params.text, streamingBehavior: params.mode });
+      task.additions.push(params.text);
       return `Sent to task ${task.id}.`;
     }
     case "close_task": {
