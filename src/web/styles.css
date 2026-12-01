@@ -499,10 +499,9 @@ textarea::placeholder {
 .session-more {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 2px;
-  padding: 5px 10px;
-  font-size: 13px;
+  gap: 4px;
+  padding: 3px 10px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--accent);
   border-radius: 10px;

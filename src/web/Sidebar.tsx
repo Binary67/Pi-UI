@@ -307,7 +307,7 @@ export function Sidebar({
                     return next;
                   })}
                 >
-                  {all ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                  {all ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
                   {all ? "Show less" : `Show ${conversations.length - RECENT_LIMIT} more`}
                 </button>
               </li>
