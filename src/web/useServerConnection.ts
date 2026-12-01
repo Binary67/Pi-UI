@@ -7,6 +7,7 @@ import type {
   ModelChoice,
   ModelRef,
   Project,
+  RecentLimit,
   ServerMessage,
   SessionSnapshot,
   SessionStatus,
@@ -57,6 +58,8 @@ export function useServerConnection({ draft, setSession, setLoading, setErrors, 
   const [subagent, setSubagent] = useState<{ choice: ModelChoice; models: ModelRef[] } | null>(null);
   /** The keys of the favourite models, `provider/id`. */
   const [favourites, setFavourites] = useState<string[]>([]);
+  /** The number of recent conversations that the sidebar shows in each project. */
+  const [recentLimit, setRecentLimit] = useState<RecentLimit>(5);
 
   useEffect(() => {
     let socket: WebSocket;
@@ -174,6 +177,9 @@ export function useServerConnection({ draft, setSession, setLoading, setErrors, 
           case "favourites":
             setFavourites(data.keys);
             break;
+          case "recent_limit":
+            setRecentLimit(data.limit);
+            break;
           case "branch":
             setBranchState({ file: data.file, branch: data.branch });
             break;
@@ -268,5 +274,5 @@ export function useServerConnection({ draft, setSession, setLoading, setErrors, 
     }
   }
 
-  return { send, connected, remoteUrl, listing, projects, workspaces, statuses, branchBlocks, tasks, branchState, subagent, favourites };
+  return { send, connected, remoteUrl, listing, projects, workspaces, statuses, branchBlocks, tasks, branchState, subagent, favourites, recentLimit };
 }

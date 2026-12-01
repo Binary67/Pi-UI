@@ -69,6 +69,7 @@ export type ClientMessage =
   | { type: "set_subagent_thinking_level"; level: ThinkingLevel }
   /** Add the model with `key`, `provider/id`, to the favourite models, or remove it. */
   | { type: "set_favourite"; key: string; favourite: boolean }
+  | { type: "set_recent_limit"; limit: RecentLimit }
   /** Copy the session in `file` up to its user message with `timestamp` into a new session, then show it. */
   | { type: "fork"; id: string; file: string; timestamp: number }
   /** Read the branch of the session in `file` again. The answer is a `branch` message. */
@@ -113,6 +114,11 @@ export type Project = {
   sessions: SessionSummary[];
   orchestrators: SessionSummary[];
 };
+
+/** The choices of the number of recent conversations that the sidebar shows in each project. */
+export const RECENT_LIMITS = [3, 5] as const;
+
+export type RecentLimit = (typeof RECENT_LIMITS)[number];
 
 /** A named group of projects in the sidebar. It changes only the sidebar, not the folders on disk. */
 export type Workspace = { id: string; name: string };
@@ -174,6 +180,8 @@ export type ServerMessage =
   | { type: "subagent"; choice: ModelChoice; models: ModelRef[] }
   /** The keys of the favourite models, `provider/id`. The model menus list them first. */
   | { type: "favourites"; keys: string[] }
+  /** The number of recent conversations that the sidebar shows in each project. */
+  | { type: "recent_limit"; limit: RecentLimit }
   /** The branch of the session in `file`. Null when its folder is not in a git repository. */
   | { type: "branch"; file: string; branch: BranchInfo | null }
   /** The text of the queued messages that an abort removed, for the composer of the session in `file`. */

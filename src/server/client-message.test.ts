@@ -15,6 +15,7 @@ test("a valid message passes", () => {
     { type: "set_subagent_model", provider: "openai", modelId: "gpt-5" },
     { type: "set_subagent_thinking_level", level: "low" },
     { type: "set_favourite", key: "openai/gpt-5", favourite: true },
+    { type: "set_recent_limit", limit: 3 },
     {
       type: "prompt",
       id: "submission",
@@ -46,6 +47,7 @@ test("a field of the wrong type throws", () => {
   assert.throws(() => parseClientMessage('{"type":"fork","file":"a","timestamp":"5"}'), /"fork" has a wrong field: timestamp/);
   assert.throws(() => parseClientMessage('{"type":"set_thinking_level","file":"a","level":"max"}'), /wrong field: level/);
   assert.throws(() => parseClientMessage('{"type":"set_subagent_model","provider":"openai"}'), /wrong field: modelId/);
+  assert.throws(() => parseClientMessage('{"type":"set_recent_limit","limit":4}'), /wrong field: limit/);
   assert.throws(
     () => parseClientMessage('{"type":"prompt","file":"a","text":"Hi","images":[{"data":"x"}],"streamingBehavior":"steer"}'),
     /wrong field: images/,

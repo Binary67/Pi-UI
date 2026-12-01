@@ -62,7 +62,7 @@ export function App() {
   const running = session?.state.running ?? false;
   const showChat = session && !picking && page === null && !loading;
 
-  const { send, connected, remoteUrl, listing, projects, workspaces, statuses, branchBlocks, tasks, branchState, subagent, favourites } =
+  const { send, connected, remoteUrl, listing, projects, workspaces, statuses, branchBlocks, tasks, branchState, subagent, favourites, recentLimit } =
     useServerConnection({ draft, setSession, setLoading, setErrors, setPicking, setCwd, setUsage });
 
   useEffect(() => {
@@ -310,6 +310,7 @@ export function App() {
         workspaces={workspaces}
         tasks={tasks}
         statuses={statuses}
+        recentLimit={recentLimit}
         expanded={expanded}
         unfolded={unfolded}
         sessionFile={session?.file}
@@ -368,7 +369,7 @@ export function App() {
         )}
 
         {page === "settings" ? (
-          <Settings subagent={subagent} favourites={favourites} send={send} onBack={session ? () => setPage(null) : undefined} />
+          <Settings subagent={subagent} favourites={favourites} recentLimit={recentLimit} send={send} onBack={session ? () => setPage(null) : undefined} />
         ) : page === "dashboard" ? (
           <Dashboard days={usage} onBack={session ? () => setPage(null) : undefined} />
         ) : loading ? (

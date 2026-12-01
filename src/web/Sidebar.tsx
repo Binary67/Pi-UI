@@ -21,6 +21,7 @@ import { Fragment, useRef, useState } from "react";
 import type {
   ClientMessage,
   Project,
+  RecentLimit,
   SessionStatus,
   SessionSummary,
   TaskSummary,
@@ -29,8 +30,6 @@ import type {
 import { Menu } from "./Menu.tsx";
 import { Remote } from "./Remote.tsx";
 import { sidebarSessions } from "./sidebarSessions.ts";
-
-const RECENT_LIMIT = 5;
 
 export function folderName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
@@ -49,6 +48,8 @@ type SidebarProps = {
   /** The tasks of each orchestrator, by the session file of the orchestrator. */
   tasks: Record<string, TaskSummary[]>;
   statuses: Record<string, SessionStatus>;
+  /** The number of recent conversations that each project shows. */
+  recentLimit: RecentLimit;
   /** The paths of the projects that show their sessions. */
   expanded: Set<string>;
   /** The session files of the orchestrators that show their task sessions. */
@@ -77,6 +78,7 @@ export function Sidebar({
   workspaces,
   tasks,
   statuses,
+  recentLimit,
   expanded,
   unfolded,
   sessionFile,
@@ -245,7 +247,7 @@ export function Sidebar({
         </div>
         {expanded.has(project.path) && (
           <ul className="sessions">
-            {(all ? conversations : conversations.slice(0, RECENT_LIMIT)).map((item) => {
+            {(all ? conversations : conversations.slice(0, recentLimit)).map((item) => {
               const { children } = item;
               if (!children) return sessionRow(project, item);
               // The orchestrator also shows its children while the page shows one of them.
@@ -295,7 +297,7 @@ export function Sidebar({
                 </Fragment>
               );
             })}
-            {conversations.length > RECENT_LIMIT && (
+            {conversations.length > recentLimit && (
               <li>
                 <button
                   className="session-more"
@@ -308,7 +310,7 @@ export function Sidebar({
                   })}
                 >
                   {all ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-                  {all ? "Show less" : `Show ${conversations.length - RECENT_LIMIT} more`}
+                  {all ? "Show less" : `Show ${conversations.length - recentLimit} more`}
                 </button>
               </li>
             )}

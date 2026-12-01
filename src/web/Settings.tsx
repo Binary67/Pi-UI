@@ -1,6 +1,13 @@
-import { ArrowLeft, Brain, Cpu, Mic } from "lucide-react";
+import { ArrowLeft, Brain, Cpu, History, Mic } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { ClientMessage, ModelChoice, ModelRef, ThinkingLevel } from "../shared/protocol.ts";
+import {
+  type ClientMessage,
+  type ModelChoice,
+  type ModelRef,
+  RECENT_LIMITS,
+  type RecentLimit,
+  type ThinkingLevel,
+} from "../shared/protocol.ts";
 import { Menu } from "./Menu.tsx";
 import { MICROPHONE_KEY, type Microphone, savedMicrophone } from "./MicButton.tsx";
 import { levelName, modelItems, modelKey } from "./SessionFooter.tsx";
@@ -132,17 +139,20 @@ function SubagentMenus({
 
 /**
  * The settings page. The browser keeps the microphone choice, so a run does not block it. The server keeps the subagent
- * settings.
+ * and sidebar settings.
  */
 export function Settings({
   subagent,
   favourites,
+  recentLimit,
   send,
   onBack,
 }: {
   subagent: { choice: ModelChoice; models: ModelRef[] } | null;
   /** The keys of the favourite models, `provider/id`. */
   favourites: string[];
+  /** The number of recent conversations that the sidebar shows in each project. */
+  recentLimit: RecentLimit;
   send: (message: ClientMessage) => void;
   onBack?: () => void;
 }) {
@@ -161,6 +171,21 @@ export function Settings({
         <section className="settings-section">
           <h2>Subagents</h2>
           <SubagentMenus choice={subagent?.choice ?? {}} models={subagent?.models ?? []} favourites={favourites} send={send} />
+        </section>
+        <section className="settings-section">
+          <h2>Sidebar</h2>
+          <div className="settings-row">
+            <span>Recent conversations</span>
+            <Menu
+              icon={<History size={14} />}
+              label={String(recentLimit)}
+              title="Recent conversations"
+              items={RECENT_LIMITS.map((limit) => ({ key: String(limit), label: String(limit) }))}
+              selected={String(recentLimit)}
+              disabled={false}
+              onSelect={(key) => send({ type: "set_recent_limit", limit: Number(key) as RecentLimit })}
+            />
+          </div>
         </section>
         {onBack && (
           <button className="link" onClick={onBack}>

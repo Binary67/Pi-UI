@@ -1,12 +1,15 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import type { ModelChoice, SessionKind } from "../shared/protocol.ts";
+import type { ModelChoice, RecentLimit, SessionKind } from "../shared/protocol.ts";
 
 const FILE = join(homedir(), ".pi-ui", "settings.json");
 
-/** The last model and thinking level of each kind of session, and the keys of the favourite models. */
-type Store = Partial<Record<SessionKind, ModelChoice>> & { favourites?: string[] };
+/**
+ * The last model and thinking level of each kind of session, the keys of the favourite models, and the number of recent
+ * conversations that the sidebar shows in each project.
+ */
+type Store = Partial<Record<SessionKind, ModelChoice>> & { favourites?: string[]; recentLimit?: RecentLimit };
 
 const store: Store = load();
 
@@ -36,6 +39,16 @@ export function getFavourites(): string[] {
 
 export function saveFavourites(keys: string[]): void {
   store.favourites = keys;
+  write();
+}
+
+/** The number of recent conversations that the sidebar shows in each project. Five when it is not set. */
+export function getRecentLimit(): RecentLimit {
+  return store.recentLimit ?? 5;
+}
+
+export function saveRecentLimit(limit: RecentLimit): void {
+  store.recentLimit = limit;
   write();
 }
 

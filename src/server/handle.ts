@@ -54,7 +54,7 @@ import {
   takeSpare,
   WORKTREES_DIR,
 } from "./sessions.ts";
-import { getChoice, getFavourites, saveChoice, saveFavourites } from "./settings.ts";
+import { getChoice, getFavourites, saveChoice, saveFavourites, saveRecentLimit } from "./settings.ts";
 import { clients, type Session, sessions, views } from "./state.ts";
 import { isActive } from "./tasks.ts";
 import { transcribe } from "./transcribe.ts";
@@ -204,6 +204,9 @@ export async function handle(socket: WebSocket, message: ClientMessage): Promise
       saveFavourites(keys);
       return broadcast({ type: "favourites", keys });
     }
+    case "set_recent_limit":
+      saveRecentLimit(message.limit);
+      return broadcast({ type: "recent_limit", limit: message.limit });
     case "start":
     case "orchestrator":
     case "fork": {

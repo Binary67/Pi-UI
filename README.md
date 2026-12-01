@@ -58,7 +58,8 @@ The new session button in a project row of the sidebar opens a menu. **Single ag
 message). Otherwise it starts a new multi-agent session. For the next problem, start a new multi-agent session with a
 fresh context.
 
-The sidebar shows the five conversations with the most recent activity in each project. **Show _n_ more** lists the
+The sidebar shows the five conversations with the most recent activity in each project. To show three, change
+**Settings > Sidebar > Recent conversations**. **Show _n_ more** lists the
 other conversations in that project. **Show less** restores the limit. A multi-agent session counts as one conversation.
 Activity in any of its tasks counts toward its position in the list.
 
