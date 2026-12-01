@@ -65,7 +65,12 @@ export class PiProcess {
           console.error("Pi wrote a line that is not JSON:", line);
           continue;
         }
-        this.handleRecord(record, onEvent);
+        try {
+          this.handleRecord(record, onEvent);
+        } catch (error) {
+          // A failing handler must not kill the server or stop the stream.
+          console.error("Could not handle a record of Pi:", error);
+        }
       }
       if (start < chunk.length) this.parts.push(start ? chunk.slice(start) : chunk);
     });
@@ -73,7 +78,11 @@ export class PiProcess {
     this.closed = new Promise((resolve) => {
       this.child.on("close", (code) => {
         this.fail(new Error(`Pi exited with code ${code}`));
-        onExit(code);
+        try {
+          onExit(code);
+        } catch (error) {
+          console.error("Could not handle the exit of Pi:", error);
+        }
         resolve();
       });
     });

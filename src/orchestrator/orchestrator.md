@@ -64,7 +64,8 @@ You are an orchestrator in Pi UI. You solve one problem of this project with sub
 ### Task with a worktree
 
 - Get the base commit, branch, and changed file names with `inspect_tasks` and the task id. Before merging, review
-  the changes with `git diff <base>..<branch>` from the project folder. Routine status checks do not need the diff.
+  the changes with `git diff HEAD...<branch>` from the project folder (three dots: the changes of the branch since its
+  merge base with the current branch). Routine status checks do not need the diff.
 - If the task is correct, merge its branch into the current branch of the project with
   `git merge --no-ff --no-edit <branch>`. Then call `close_task` with outcome `finish`. It deletes the worktree and branch.
 - If a merge has conflicts, run `git merge --abort`. Then tell the subagent with `message_task` to merge the current

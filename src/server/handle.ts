@@ -273,16 +273,26 @@ export async function handle(socket: WebSocket, message: ClientMessage): Promise
   switch (message.type) {
     case "prompt": {
       // The next task update tells the orchestrator that the user talked to the subagent directly.
+      // It is set before the send, so a run that ends quickly sees it. A prompt that fails restores it.
+      const direct = task?.direct;
       if (task) {
         task.direct = true;
         saveTasks();
       }
-      await sendPrompt(session, {
-        type: "prompt",
-        message: message.text,
-        images: message.images,
-        streamingBehavior: message.streamingBehavior,
-      });
+      try {
+        await sendPrompt(session, {
+          type: "prompt",
+          message: message.text,
+          images: message.images,
+          streamingBehavior: message.streamingBehavior,
+        });
+      } catch (error) {
+        if (task) {
+          task.direct = direct;
+          saveTasks();
+        }
+        throw error;
+      }
       return send(socket, { type: "prompt_accepted", id: message.id, file: session.file });
     }
     case "abort": {

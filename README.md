@@ -100,11 +100,12 @@ removed in the same way.
 5. A task with a worktree gets a new git worktree in `~/.pi-ui/worktrees/<orchestrator id>/task-<task id>` and a new
    branch from the last commit. The server runs the setup command of the plan in the worktree, such as `npm ci`, and
    then starts the subagent there. When a run ends, the server commits the changes on the task branch. The task goes
-   to review. The orchestrator reads `git diff <base>..<branch>` from the project folder, then sends corrections or
-   merges the branch. After the merge, it calls `close_task` with outcome `finish`. The server stops the subagent
-   and deletes the worktree and branch. With your approval, the orchestrator can use outcome `cancel` to discard an
-   unmerged task. Removing the multi-agent session or project also deletes its task worktrees and branches. If cleanup
-   fails, the task returns to review. The orchestrator can retry cleanup with outcome `cancel` after your approval.
+   to review. The orchestrator reads `git diff HEAD...<branch>` from the project folder (the changes of the branch
+   since its merge base with the current branch), then sends corrections or merges the branch. After the merge, it
+   calls `close_task` with outcome `finish`. The server stops the subagent and deletes the worktree and branch. With
+   your approval, the orchestrator can use outcome `cancel` to discard an unmerged task. Removing the multi-agent
+   session or project also deletes its task worktrees and branches. If cleanup fails,
+   the task returns to review. The orchestrator can retry cleanup with outcome `cancel` after your approval.
 6. A task without a worktree starts the subagent in the project folder. The server makes no commit and reads no diff.
    When a run ends, the task goes to review, and the orchestrator gets the answer of the subagent. The orchestrator
    uses `close_task` with outcome `finish`. The changes stay uncommitted in the project folder. The orchestrator

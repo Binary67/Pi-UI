@@ -212,3 +212,32 @@ test("an aborted setup command rejects fast, and its child processes are killed"
   // A signal that is aborted already stops the command at once.
   await assert.rejects(runSetup(dir, "node -e \"setTimeout(()=>{},30000)\"", abort.signal));
 });
+
+test("a rename lists both paths, and the changes of a task start at the merge base with the project", async (t) => {
+  const dir = await fixture(t);
+  const repo = join(dir, "repo");
+  git(dir, "init", "-q", repo);
+  await writeFile(join(repo, "a.txt"), "a line of text that git can match\n".repeat(5));
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", "first");
+  const worktree = join(dir, "worktrees", "x", "task-1");
+  const branch = "pi-ui/x/task-1";
+  const base = await addWorktree(repo, worktree, branch);
+  git(worktree, "mv", "a.txt", "b.txt");
+  assert.deepEqual((await changedFiles(worktree, base)).sort(), ["a.txt", "b.txt"]);
+  await commitAll(worktree, "Task 1");
+
+  // The project moves on. The subagent merges it into its branch.
+  await writeFile(join(repo, "other.txt"), "other\n");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", "other");
+  git(worktree, "merge", "-q", "--no-edit", git(repo, "rev-parse", "HEAD").trim());
+  assert.deepEqual((await changedFiles(worktree, base)).sort(), ["a.txt", "b.txt", "other.txt"]);
+  const board: Orchestrator = { id: "x", file: "board", tasks: [{
+    id: 1, title: "Task 1", prompt: "Move a.txt", files: ["a.txt", "b.txt"], additions: [], status: "review",
+    worktree: { dir: worktree, branch, base },
+  }] };
+  const detail = await taskTool(repo, board, { name: "inspect_tasks", params: { id: 1 } });
+  assert.match(detail, /Changed files: a.txt, b.txt$/);
+  assert.doesNotMatch(detail, /other.txt/);
+});
