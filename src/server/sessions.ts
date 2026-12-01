@@ -130,8 +130,8 @@ async function launch(cwd: string, file?: string, args: string[] = [], dir = cwd
       if (event.type === "agent_settled") {
         // A run that ends while no page shows its session stays unread in the sidebar until a page opens it.
         // A session that the server stopped, such as a removed orchestrator, stays out of the sidebar.
-        if (sessions.get(session.file) === session && ![...views.values()].includes(session.file)) {
-          markUnread(session.cwd, session.file);
+        if (sessions.get(session.file) === session) {
+          if (![...views.values()].includes(session.file)) markUnread(session.cwd, session.file);
           void broadcastProjects();
         }
         release(session.file);

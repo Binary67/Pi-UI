@@ -36,7 +36,7 @@ export type Task = Omit<TaskSummary, "activity"> & {
 };
 
 /** An orchestrator session, and its tasks in start order. `id` names its worktrees and branches. */
-export type Orchestrator = { id: string; file: string; tasks: Task[] };
+export type Orchestrator = { id: string; file: string; created?: number; tasks: Task[] };
 
 /**
  * A project folder, its display name, the session files that the UI keeps for it, its orchestrators in start order, and
@@ -192,7 +192,7 @@ export function findOrchestrator(file: string): { path: string; orchestrator: Or
 export function addOrchestrator(path: string, file: string): void {
   const project = projects.find((item) => item.path === path);
   if (!project) return;
-  project.orchestrators.push({ id: randomUUID().slice(0, 8), file, tasks: [] });
+  project.orchestrators.push({ id: randomUUID().slice(0, 8), file, created: Date.now(), tasks: [] });
   save();
 }
 
@@ -263,7 +263,7 @@ export async function listProjects(): Promise<Project[]> {
   return Promise.all(
     projects.map(async ({ path, name, workspace, sessions, unread, orchestrators }) => {
       const listed = await listSessions(orchestrators.map(({ file }) => file));
-      const titles = new Map(listed.map((info) => [info.path, info.title]));
+      const byFile = new Map(listed.map((info) => [info.path, info]));
       return {
         path,
         name,
@@ -271,14 +271,19 @@ export async function listProjects(): Promise<Project[]> {
         sessions: (await listSessions(sessions)).map((info) => ({
           file: info.path,
           title: info.title,
+          modified: info.modified,
           unread: unread.includes(info.path),
         })),
-        // Newest first. Pi saves the session file of an orchestrator only after its first message.
-        orchestrators: orchestrators.toReversed().map(({ file }) => ({
-          file,
-          title: titles.get(file) ?? "New multi-agent session",
-          unread: unread.includes(file),
-        })),
+        // Pi saves the session file of an orchestrator only after its first message.
+        orchestrators: orchestrators.toReversed().map(({ file, created }) => {
+          const info = byFile.get(file);
+          return {
+            file,
+            title: info?.title ?? "New multi-agent session",
+            modified: info?.modified ?? created ?? 0,
+            unread: unread.includes(file),
+          };
+        }),
       };
     }),
   );

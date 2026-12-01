@@ -58,8 +58,11 @@ The new session button in a project row of the sidebar opens a menu. **Single ag
 message). Otherwise it starts a new multi-agent session. For the next problem, start a new multi-agent session with a
 fresh context.
 
-A project can have many multi-agent sessions. The sidebar lists them under the project, newest first, above the
-sessions, with a workflow icon. A row shows "New multi-agent session" until the first message gives it a title.
+The sidebar shows the five conversations with the most recent activity in each project. **Show all** lists every
+conversation in that project. **Show less** restores the limit. A multi-agent session counts as one conversation.
+Activity in any of its tasks counts toward its position in the list.
+
+A multi-agent session has a workflow icon. Its row shows "New multi-agent session" until the first message gives it a title.
 **New multi-agent session** in the header of a multi-agent session works the same way. So a project has at most 1
 empty multi-agent session. The other multi-agent sessions stay.
 

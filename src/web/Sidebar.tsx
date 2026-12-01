@@ -27,6 +27,9 @@ import type {
 } from "../shared/protocol.ts";
 import { Menu } from "./Menu.tsx";
 import { Remote } from "./Remote.tsx";
+import { sidebarSessions } from "./sidebarSessions.ts";
+
+const RECENT_LIMIT = 5;
 
 export function folderName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
@@ -98,6 +101,7 @@ export function Sidebar({
   const cancelled = useRef(false);
   /** The ids of the workspaces that show their projects. All workspaces start folded. */
   const [opened, setOpened] = useState<Set<string>>(new Set());
+  const [showAll, setShowAll] = useState<Set<string>>(new Set());
 
   function edit(key: string) {
     cancelled.current = false;
@@ -173,10 +177,8 @@ export function Sidebar({
 
   /** The section of a project: its row, and its sessions while it is expanded. */
   function projectSection(project: Project) {
-    // The session files of the tasks of all orchestrators. They show under their orchestrator.
-    const taskFiles = new Set(
-      project.orchestrators.flatMap((item) => (tasks[item.file] ?? []).flatMap((task) => task.file ?? [])),
-    );
+    const conversations = expanded.has(project.path) ? sidebarSessions(project, tasks) : [];
+    const all = showAll.has(project.path);
     // An open folder shows that the project shows its sessions.
     const folder = expanded.has(project.path) ? (
       <FolderOpen size={14} className="project-icon" />
@@ -242,12 +244,9 @@ export function Sidebar({
         </div>
         {expanded.has(project.path) && (
           <ul className="sessions">
-            {project.orchestrators.map((item) => {
-              // The task sessions of the orchestrator, in task start order. A task without a session has no row.
-              const children = (tasks[item.file] ?? []).flatMap((task) => {
-                const child = project.sessions.find((entry) => entry.file === task.file);
-                return child ? [child] : [];
-              });
+            {(all ? conversations : conversations.slice(0, RECENT_LIMIT)).map((item) => {
+              const { children } = item;
+              if (!children) return sessionRow(project, item);
               // The orchestrator also shows its children while the page shows one of them.
               const open = unfolded.has(item.file) || children.some((child) => child.file === sessionFile);
               return (
@@ -295,9 +294,22 @@ export function Sidebar({
                 </Fragment>
               );
             })}
-            {project.sessions
-              .filter((item) => !taskFiles.has(item.file))
-              .map((item) => sessionRow(project, item))}
+            {conversations.length > RECENT_LIMIT && (
+              <li className="session-row">
+                <button
+                  className="session-open"
+                  aria-expanded={all}
+                  onClick={() => setShowAll((current) => {
+                    const next = new Set(current);
+                    if (next.has(project.path)) next.delete(project.path);
+                    else next.add(project.path);
+                    return next;
+                  })}
+                >
+                  {all ? "Show less" : `Show all (${conversations.length})`}
+                </button>
+              </li>
+            )}
           </ul>
         )}
       </section>
