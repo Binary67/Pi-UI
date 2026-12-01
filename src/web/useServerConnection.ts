@@ -72,6 +72,8 @@ export function useServerConnection({ draft, setSession, setLoading, setErrors, 
     /** The event messages that wait for the next animation frame, and the scheduled frame. */
     let queue: Extract<ServerMessage, { type: "event" }>[] = [];
     let frame: number | undefined;
+    /** The session file of the `start` that the last open sent to restore the saved view. Undefined after its snapshot. */
+    let restoring: string | undefined;
 
     /** Apply the queued events in one state update. */
     function flush() {
@@ -107,6 +109,7 @@ export function useServerConnection({ draft, setSession, setLoading, setErrors, 
         if (view) {
           try {
             const { cwd, file } = JSON.parse(view) as { cwd: string; file: string };
+            restoring = file;
             send({ type: "start", cwd, file });
           } catch {
             // A corrupt saved view must not stop the ping timer.
@@ -130,21 +133,25 @@ export function useServerConnection({ draft, setSession, setLoading, setErrors, 
           case "remote":
             setRemoteUrl(data.url);
             break;
-          case "snapshot":
+          case "snapshot": {
             // The snapshot has the queued events already.
             dropQueue();
             setSession(data.session);
-            setErrors([]);
             setLoading(false);
+            // The snapshot of a restore after a reconnect keeps the start screen and the errors of the user.
+            const restore = data.session !== null && data.session.file === restoring;
+            restoring = undefined;
+            if (!restore) setErrors([]);
             if (data.session) {
               draft.open(data.session.file, data.forkId);
-              setPicking(false);
+              if (!restore) setPicking(false);
               sessionStorage.setItem(VIEW_KEY, JSON.stringify({ cwd: data.session.cwd, file: data.session.file }));
             } else {
               if (data.forkId !== undefined) draft.dropFork(data.forkId);
               sessionStorage.removeItem(VIEW_KEY);
             }
             break;
+          }
           case "starting":
             setLoading(true);
             break;

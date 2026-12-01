@@ -76,11 +76,19 @@ export function App() {
   useEffect(() => {
     if (!runningFile) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) send({ type: "abort", file: runningFile });
+      // Esc that only cancels an IME composition does not stop the run.
+      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) send({ type: "abort", file: runningFile });
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [runningFile]);
+
+  // A newly opened session shows at its bottom. A live session sends no `starting` message, so the old position would stay.
+  const sessionFile = session?.file;
+  useLayoutEffect(() => {
+    scrollToBottom("instant");
+    setAtBottom(true);
+  }, [sessionFile]);
 
   // Follow new content only when the reader is already at the bottom. The scroll comes before the paint, so the new
   // content does not show first at the old position. It comes after the composer height, which changes the page height.
@@ -193,6 +201,14 @@ export function App() {
     if (path.trim()) send({ type: "list_folders", path });
   }
 
+  // The requests of the page that shows go out again when the socket opens again. The folder listing for an empty path
+  // goes out when the socket opens.
+  useEffect(() => {
+    if (!connected) return;
+    if (page === "dashboard") send({ type: "get_usage" });
+    if (picking && cwd.trim()) send({ type: "list_folders", path: cwd });
+  }, [connected]);
+
   // The workspace counts only while the start screen shows for the pick. The start screen also shows without a session.
   const targetWorkspace = picking ? workspaces.find((item) => item.id === target) : undefined;
 
@@ -202,7 +218,6 @@ export function App() {
   }
 
   // As with the TUI `/fork`, the text and images of the message replace the composer content.
-  const sessionFile = session?.file;
   const fork = useCallback(
     (timestamp: number, forkText: string, forkImages: PromptImage[]) => {
       if (!sessionFile) return;
@@ -369,7 +384,7 @@ export function App() {
         )}
 
         {page === "settings" ? (
-          <Settings subagent={subagent} favourites={favourites} recentLimit={recentLimit} send={send} onBack={session ? () => setPage(null) : undefined} />
+          <Settings connected={connected} subagent={subagent} favourites={favourites} recentLimit={recentLimit} send={send} onBack={session ? () => setPage(null) : undefined} />
         ) : page === "dashboard" ? (
           <Dashboard days={usage} onBack={session ? () => setPage(null) : undefined} />
         ) : loading ? (

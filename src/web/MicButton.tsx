@@ -129,8 +129,9 @@ export function MicButton({ disabled, transcribing, onRecord, onError }: MicButt
         };
         reader.readAsDataURL(blob);
       };
-      recorderRef.current = recorder;
       recorder.start();
+      // After `start()`, so a failed start leaves no inactive recorder in the ref.
+      recorderRef.current = recorder;
       // The component unmounted while the browser opened the microphone.
       if (!mountedRef.current) recorder.stop();
     } catch (error) {

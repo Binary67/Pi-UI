@@ -142,12 +142,14 @@ function SubagentMenus({
  * and sidebar settings.
  */
 export function Settings({
+  connected,
   subagent,
   favourites,
   recentLimit,
   send,
   onBack,
 }: {
+  connected: boolean;
   subagent: { choice: ModelChoice; models: ModelRef[] } | null;
   /** The keys of the favourite models, `provider/id`. */
   favourites: string[];
@@ -156,7 +158,7 @@ export function Settings({
   send: (message: ClientMessage) => void;
   onBack?: () => void;
 }) {
-  useEffect(() => { send({ type: "get_subagent" }); }, []);
+  useEffect(() => { if (connected) send({ type: "get_subagent" }); }, [connected]);
   return (
     <main className="settings">
       <div className="settings-inner">

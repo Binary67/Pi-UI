@@ -90,7 +90,7 @@ export function Composer({ draft, connected, running, sessionFile, atBottom, clo
 
   // On a touch screen, Enter adds a new line, and the send button sends.
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey && !TOUCH) {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && !TOUCH) {
       event.preventDefault();
       submit(event.altKey ? "followUp" : "steer");
     }
