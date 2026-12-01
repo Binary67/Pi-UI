@@ -2,6 +2,7 @@ import {
   Bot,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Folder,
   FolderInput,
   FolderOpen,
@@ -295,9 +296,9 @@ export function Sidebar({
               );
             })}
             {conversations.length > RECENT_LIMIT && (
-              <li className="session-row">
+              <li>
                 <button
-                  className="session-open"
+                  className="session-more"
                   aria-expanded={all}
                   onClick={() => setShowAll((current) => {
                     const next = new Set(current);
@@ -306,7 +307,8 @@ export function Sidebar({
                     return next;
                   })}
                 >
-                  {all ? "Show less" : `Show all (${conversations.length})`}
+                  {all ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                  {all ? "Show less" : `Show ${conversations.length - RECENT_LIMIT} more`}
                 </button>
               </li>
             )}

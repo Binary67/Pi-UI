@@ -389,6 +389,11 @@ textarea::placeholder {
   list-style: none;
 }
 
+/* The sessions of a project start below its name, after the folder icon. */
+.project > .sessions {
+  padding-left: 20px;
+}
+
 .session-row {
   display: flex;
   align-items: center;
@@ -488,6 +493,24 @@ textarea::placeholder {
   border-radius: 50%;
   pointer-events: none;
   transition: opacity 0.15s;
+}
+
+/* The button that shows the hidden conversations of a project. It looks like a link, not like a session. */
+.session-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  padding: 5px 10px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--accent);
+  border-radius: 10px;
+  transition: background 0.15s;
+}
+
+.session-more:hover {
+  background: rgb(0 102 204 / 0.08);
 }
 
 /* When the remove button shows, it takes the place of the dot. */
@@ -2517,7 +2540,8 @@ textarea::placeholder {
     visibility: hidden;
   }
 
-  .session-open {
+  .session-open,
+  .session-more {
     padding: 10px;
   }
 
