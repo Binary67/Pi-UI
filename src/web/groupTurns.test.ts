@@ -124,6 +124,12 @@ test("a new user message starts a new exchange", () => {
   assert.equal(turns[1].work, undefined);
 });
 
+test("a turn before a steering message collapses fully", () => {
+  const items = [user("Hi"), assistant(["tool"], "toolUse"), result(), assistant(["think:Hmm", "tool"], "toolUse"), result(), user("Also this")];
+  const [turn] = groupTurns(items, null, false);
+  assert.deepEqual(turn.work, { first: 1, last: 5, errors: 0, duration: 3500, thinking: false, earlier: true });
+});
+
 test("a turn that stops with no answer collapses its steps before its last message", () => {
   const items = [user("Hi"), assistant(["tool"], "toolUse"), result(), assistant(["Partial."], "error")];
   assert.deepEqual(groupTurns(items, null, false)[0].work, {

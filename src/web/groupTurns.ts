@@ -12,7 +12,10 @@ type Work = {
   duration?: number;
   /** True when the answer has thinking. It shows in the group, and only its text shows below. */
   thinking: boolean;
-  /** True when a later turn of the same exchange exists. All messages after the first message collapse. */
+  /**
+   * True when a later turn of the same exchange exists, or when the run continued after a steering message. All messages
+   * after the first message collapse.
+   */
   earlier: boolean;
 };
 
@@ -35,7 +38,8 @@ function countErrors(messages: AgentMessage[]): number {
 }
 
 /**
- * A user message or a task update starts a turn. A turn before a task update of the same exchange collapses fully. The
+ * A user message or a task update starts a turn. A turn before a task update of the same exchange collapses fully. A
+ * turn that ends with tool calls and has a later message collapses fully, because a steering message continued it. The
  * last turn of an exchange collapses all its steps while it runs, and its steps before the answer when the answer has
  * text. A turn that stops with no answer collapses its steps before its last message.
  */
@@ -53,7 +57,7 @@ export function groupTurns(items: AgentMessage[], streaming: AssistantMessage | 
     }
     const final = turn[last] as AssistantMessage;
     const duration = final.timestamp + (final.durationMs ?? 0) - turn[0].timestamp;
-    if (end < items.length && items[end].role !== "user") {
+    if (end < items.length && (items[end].role !== "user" || final.stopReason === "toolUse")) {
       turns.push({
         start,
         messages: turn,
