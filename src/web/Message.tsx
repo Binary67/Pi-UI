@@ -76,11 +76,17 @@ const MARKDOWN_COMPONENTS: Components = {
   },
 };
 
-export function Banner({ children }: { children: ReactNode }) {
+/** An error. With `onClose`, a button removes it. */
+export function Banner({ children, onClose }: { children: ReactNode; onClose?: () => void }) {
   return (
     <div className="banner">
       <CircleAlert size={16} />
       <div>{children}</div>
+      {onClose && (
+        <button className="banner-close" onClick={onClose} title="Dismiss">
+          <X size={16} />
+        </button>
+      )}
     </div>
   );
 }

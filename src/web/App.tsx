@@ -415,7 +415,9 @@ export function App() {
                 {thread}
                 {running && !streaming?.content.length && !tail.at(-1)?.work && <Working />}
                 {errors.map((error, index) => (
-                  <Banner key={index}>{error}</Banner>
+                  <Banner key={index} onClose={() => setErrors((current) => current.filter((_, i) => i !== index))}>
+                    {error}
+                  </Banner>
                 ))}
               </div>
             </main>
@@ -489,7 +491,9 @@ export function App() {
                 </button>
               </form>
               {errors.map((error, index) => (
-                <Banner key={index}>{error}</Banner>
+                <Banner key={index} onClose={() => setErrors((current) => current.filter((_, i) => i !== index))}>
+                  {error}
+                </Banner>
               ))}
               {connected && listing && (
                 <ul className="folders">

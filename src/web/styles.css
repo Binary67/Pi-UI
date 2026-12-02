@@ -1615,6 +1615,18 @@ textarea::placeholder {
   font-size: 0.875em;
 }
 
+.banner-close {
+  flex: none;
+  margin-left: auto;
+  border-radius: 6px;
+  opacity: 0.6;
+  transition: opacity 0.15s;
+}
+
+.banner-close:hover {
+  opacity: 1;
+}
+
 .working {
   display: flex;
   align-items: center;
